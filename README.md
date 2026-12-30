@@ -23,14 +23,63 @@ Claude pushes beads automatically as work moves forward and keeps reviewing open
 
 ## Planned
 
+* Claude Code hooks that push beads automatically after a commit, a push, a new MR or the end of a session
 * A local server written in Rust with a browser UI
-* An MCP server so Claude Code can read and update chains
-* A graph style database where threads can link to each other and beads can branch into new threads
 * macOS system notifications that remind you about unclosed chains and open the thread on click
 
 ## Status
 
-Early idea. Nothing to install yet.
+The SQLite data model and the MCP server for Claude Code work. Hooks, the browser UI and notifications come next.
+
+## Use with Claude Code
+
+Green Chains ships a local MCP server, `green-chains-mcp`, that talks to Claude Code over stdio. It needs Rust 1.89 or newer and brings its own SQLite, so nothing else has to be installed.
+
+Install the binary:
+
+```sh
+cargo install --git https://github.com/illiakrauchanka/green-chains
+```
+
+Register it with Claude Code for all your projects:
+
+```sh
+claude mcp add --scope user green-chains -- green-chains-mcp
+```
+
+Check that it is connected with `claude mcp list`, or with `/mcp` inside Claude Code. Then ask Claude things like "open a thread for the Wiz finding on the public bucket", "the PR got approved, move it on" or "what is waiting on someone right now".
+
+The database lives at `~/.green-chains/green-chains.db` and is created on first start, with the migrations from `migrations/` applied in order. To keep it elsewhere, set `GREEN_CHAINS_DB` or pass `--db`:
+
+```sh
+claude mcp add --scope user --env GREEN_CHAINS_DB=$HOME/work/chains.db green-chains -- green-chains-mcp
+```
+
+`green-chains-mcp --print-db` shows which file will be used. The file is plain SQLite, so `sqlite3 ~/.green-chains/green-chains.db 'SELECT * FROM thread_heads'` works too.
+
+### Tools
+
+| Tool | What it does |
+| --- | --- |
+| `open_thread` | Opens a task with a title, an optional type (`change`, `security`, `ask`), a source and refs such as a ticket, a Slack thread or a Wiz finding. A typed thread starts at the first stage of its type. |
+| `add_bead` | Adds the next stage. By default it closes the current bead as done first, so the thread moves forward in one step. |
+| `update_bead` | Marks the current bead as waiting on someone, or active again, and adds notes, people and refs. |
+| `close_bead` | Closes the current bead as done or skipped, with an end time and a note. |
+| `finish_thread` | Completes a thread (`done`) or cancels it (`dropped`) and frees a slot. |
+| `reopen_thread` | Opens a closed thread again, if a slot is free. |
+| `list_open_threads` | Open threads with their current bead, who it waits on and how long it has waited, longest first, plus free slots. |
+| `show_thread` | One thread with every bead, durations, people, refs, its parent and its branches. |
+| `find_thread_by_ref` | Finds a thread that already carries a link, so the same ask is not tracked twice. |
+| `list_thread_types` | The thread types and the stages each one usually has. |
+
+When all seven slots are taken, `open_thread` fails with a message that lists the open threads, longest waiting first, so Claude can ask which one to finish or drop.
+
+### Development
+
+```sh
+cargo test
+cargo run -- --db /tmp/green-chains.db
+```
 
 ## Data model
 

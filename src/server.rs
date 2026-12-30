@@ -1,0 +1,394 @@
+//! The MCP layer: tool definitions over [`Store`].
+
+use std::sync::{Arc, Mutex};
+
+use rmcp::{
+    ServerHandler,
+    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    model::{Implementation, ServerCapabilities, ServerConfig},
+    tool, tool_handler, tool_router,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::store::{self, BeadUpdate, NewBead, NewThread, PersonInput, RefInput, Store};
+
+const INSTRUCTIONS: &str = "\
+Green Chains tracks work tasks that stall while they wait on other people. \
+A thread is one task, its beads are the stages in order, and the open bead \
+(the head) shows where the task stopped and who it waits on.
+
+When to write:
+* A new task arrives (a Slack ask, a ticket, a Wiz finding, a CISO request): \
+call find_thread_by_ref with its link first, then open_thread with the link as a ref.
+* The task moves to the next stage (PR opened, approval asked, merged, applied): \
+add_bead, which closes the current bead as done and starts the next one.
+* The task is blocked on someone: update_bead with status waiting and waiting_on.
+* The task is finished or no longer needed: finish_thread with done or dropped.
+
+At most a few threads can be open at once (see list_open_threads). When the \
+limit is hit, show the user the open threads and ask which one to finish or drop. \
+Do not drop a thread on your own.";
+
+#[derive(Clone)]
+pub struct GreenChains {
+    store: Arc<Mutex<Store>>,
+    tool_router: ToolRouter<Self>,
+}
+
+// ---------------------------------------------------------------------------
+// Tool arguments
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RefArg {
+    /// One of: ticket, slack, wiz, cve, pr, mr, doc, other.
+    pub kind: String,
+    /// Link to the ticket, Slack thread, Wiz finding, PR and so on.
+    pub url: String,
+    /// Optional short label, for example "INFRA-123".
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PersonArg {
+    /// Display name, GitHub login, Slack user id or email. Unknown names are added.
+    pub name: String,
+    /// One of: owner, reviewer, approver, waiting_on, requester, involved.
+    /// Defaults to waiting_on on a waiting bead and involved otherwise.
+    #[serde(default)]
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BeadArg {
+    /// Stage name, for example "Peer approval". Optional on a typed thread:
+    /// without it the next stage template of the type is used.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Stage template key of the thread type, for example "mgmt_approval".
+    #[serde(default)]
+    pub stage_key: Option<String>,
+    /// active (work in progress, the default) or waiting (blocked on someone).
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// People involved in this stage, for example the reviewer it waits on.
+    #[serde(default)]
+    pub people: Vec<PersonArg>,
+    /// Evidence for this stage, for example the PR that was opened.
+    #[serde(default)]
+    pub refs: Vec<RefArg>,
+    /// When the stage started, RFC 3339. Defaults to now.
+    #[serde(default)]
+    pub started_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct OpenThreadArgs {
+    /// Short name of the task, for example "Bump EKS to 1.31".
+    pub title: String,
+    /// Thread type key: change, security or ask (see list_thread_types). Optional.
+    #[serde(default, rename = "type")]
+    pub thread_type: Option<String>,
+    /// Where the task came from: slack, ticket, ciso, wiz, cve, self or other.
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Links to where the task came from.
+    #[serde(default)]
+    pub refs: Vec<RefArg>,
+    /// The first stage. Without it a typed thread starts at its first stage
+    /// template, and an untyped thread starts with no bead.
+    #[serde(default)]
+    pub first_bead: Option<BeadArg>,
+    /// Set when this task branched off a bead of another thread.
+    #[serde(default)]
+    pub parent_bead_id: Option<i64>,
+    /// user or claude (the default). Marks who recorded it.
+    #[serde(default)]
+    pub created_by: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AddBeadArgs {
+    pub thread_id: i64,
+    #[serde(flatten)]
+    pub bead: BeadArg,
+    /// Close the current open bead as done first (default true). With false,
+    /// adding fails while the thread still has an open bead.
+    #[serde(default)]
+    pub close_current: Option<bool>,
+    /// Note to add to the bead that gets closed.
+    #[serde(default)]
+    pub close_note: Option<String>,
+    /// user or claude (the default).
+    #[serde(default)]
+    pub created_by: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CloseBeadArgs {
+    pub thread_id: i64,
+    /// done (the default) or skipped.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// Note to add to the bead.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// When the stage ended, RFC 3339. Defaults to now.
+    #[serde(default)]
+    pub ended_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UpdateBeadArgs {
+    pub thread_id: i64,
+    /// active or waiting.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// Note to append to the open bead.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Names of people the bead now waits on (role waiting_on).
+    #[serde(default)]
+    pub waiting_on: Vec<String>,
+    /// Other people to attach, with a role.
+    #[serde(default)]
+    pub people: Vec<PersonArg>,
+    #[serde(default)]
+    pub refs: Vec<RefArg>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FinishThreadArgs {
+    pub thread_id: i64,
+    /// done (the task is finished) or dropped (no longer needed).
+    pub status: String,
+    /// Optional note, added to the thread description.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ThreadIdArgs {
+    pub thread_id: i64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FindByRefArgs {
+    /// The exact link, for example a Slack thread or Wiz finding URL.
+    pub url: String,
+}
+
+// ---------------------------------------------------------------------------
+// Conversions
+
+fn refs(v: Vec<RefArg>) -> Vec<RefInput> {
+    v.into_iter()
+        .map(|r| RefInput {
+            kind: r.kind,
+            url: r.url,
+            label: r.label,
+        })
+        .collect()
+}
+
+fn people(v: Vec<PersonArg>) -> Vec<PersonInput> {
+    v.into_iter()
+        .map(|p| PersonInput {
+            name: p.name,
+            role: p.role,
+        })
+        .collect()
+}
+
+fn bead(b: BeadArg, created_by: Option<String>) -> NewBead {
+    NewBead {
+        title: b.title,
+        stage_key: b.stage_key,
+        status: b.status,
+        notes: b.notes,
+        people: people(b.people),
+        refs: refs(b.refs),
+        started_at: b.started_at,
+        created_by,
+    }
+}
+
+fn json<T: Serialize>(value: &T) -> Result<String, String> {
+    serde_json::to_string_pretty(value).map_err(|e| e.to_string())
+}
+
+fn err(e: anyhow::Error) -> String {
+    // LimitReached already reads as a full message; for the rest include
+    // the chain so constraint failures are understandable.
+    if e.downcast_ref::<store::LimitReached>().is_some() {
+        e.to_string()
+    } else {
+        format!("{e:#}")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tools
+
+#[tool_router]
+impl GreenChains {
+    pub fn new(store: Store) -> Self {
+        Self {
+            store: Arc::new(Mutex::new(store)),
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    fn with_store<T: Serialize>(
+        &self,
+        f: impl FnOnce(&mut Store) -> anyhow::Result<T>,
+    ) -> Result<String, String> {
+        let mut guard = self
+            .store
+            .lock()
+            .map_err(|_| "database lock poisoned".to_string())?;
+        let value = f(&mut guard).map_err(err)?;
+        json(&value)
+    }
+
+    #[tool(
+        description = "Open a new thread (one work task). Fails with the list of open threads \
+        when the open thread limit is reached. Check find_thread_by_ref first when the task has a link."
+    )]
+    async fn open_thread(
+        &self,
+        Parameters(a): Parameters<OpenThreadArgs>,
+    ) -> Result<String, String> {
+        let created_by = a.created_by.clone();
+        let input = NewThread {
+            title: a.title,
+            thread_type: a.thread_type,
+            source: a.source,
+            description: a.description,
+            parent_bead_id: a.parent_bead_id,
+            refs: refs(a.refs),
+            first_bead: a.first_bead.map(|b| bead(b, created_by.clone())),
+            created_by,
+        };
+        self.with_store(|s| s.open_thread(input))
+    }
+
+    #[tool(
+        description = "Add the next bead (stage) to an open thread. By default the current \
+        open bead is closed as done first, so the thread moves forward one stage."
+    )]
+    async fn add_bead(&self, Parameters(a): Parameters<AddBeadArgs>) -> Result<String, String> {
+        let new = bead(a.bead, a.created_by);
+        let close_current = a.close_current.unwrap_or(true);
+        self.with_store(|s| s.add_bead(a.thread_id, new, close_current, a.close_note.as_deref()))
+    }
+
+    #[tool(
+        description = "Close the open bead of a thread as done or skipped, with its end time \
+        and an optional note. The thread stays open until finish_thread."
+    )]
+    async fn close_bead(&self, Parameters(a): Parameters<CloseBeadArgs>) -> Result<String, String> {
+        let status = a.status.unwrap_or_else(|| "done".into());
+        self.with_store(|s| {
+            s.close_bead(
+                a.thread_id,
+                &status,
+                a.note.as_deref(),
+                a.ended_at.as_deref(),
+            )
+        })
+    }
+
+    #[tool(
+        description = "Change the open bead of a thread: mark it waiting on someone (or active \
+        again), append a note, attach people or refs."
+    )]
+    async fn update_bead(
+        &self,
+        Parameters(a): Parameters<UpdateBeadArgs>,
+    ) -> Result<String, String> {
+        let mut ppl = people(a.people);
+        ppl.extend(a.waiting_on.into_iter().map(|name| PersonInput {
+            name,
+            role: Some("waiting_on".into()),
+        }));
+        let update = BeadUpdate {
+            status: a.status,
+            note: a.note,
+            people: ppl,
+            refs: refs(a.refs),
+        };
+        self.with_store(|s| s.update_bead(a.thread_id, update))
+    }
+
+    #[tool(
+        description = "Complete (done) or cancel (dropped) a thread. Its open bead is closed \
+        first: done when the thread is done, skipped when it is dropped. Frees a slot under the limit."
+    )]
+    async fn finish_thread(
+        &self,
+        Parameters(a): Parameters<FinishThreadArgs>,
+    ) -> Result<String, String> {
+        self.with_store(|s| s.finish_thread(a.thread_id, &a.status, a.note.as_deref()))
+    }
+
+    #[tool(description = "Reopen a done or dropped thread. Subject to the open thread limit.")]
+    async fn reopen_thread(
+        &self,
+        Parameters(a): Parameters<ThreadIdArgs>,
+    ) -> Result<String, String> {
+        self.with_store(|s| s.reopen_thread(a.thread_id))
+    }
+
+    #[tool(
+        description = "List open threads with their current bead, who it waits on and how long \
+        it has waited, longest waiting first, plus the open thread limit and free slots."
+    )]
+    async fn list_open_threads(&self) -> Result<String, String> {
+        self.with_store(|s| s.list_open())
+    }
+
+    #[tool(
+        description = "Show one thread with all its beads, durations, people, refs, the thread \
+        it branched from, its branches and the stages its type usually has next."
+    )]
+    async fn show_thread(&self, Parameters(a): Parameters<ThreadIdArgs>) -> Result<String, String> {
+        self.with_store(|s| s.show_thread(a.thread_id))
+    }
+
+    #[tool(
+        description = "Find threads (open or closed) that already carry a link, to avoid \
+        opening a duplicate thread for the same Slack ask, ticket or finding."
+    )]
+    async fn find_thread_by_ref(
+        &self,
+        Parameters(a): Parameters<FindByRefArgs>,
+    ) -> Result<String, String> {
+        self.with_store(|s| s.find_by_ref(&a.url))
+    }
+
+    #[tool(description = "List thread types and the stages each type usually goes through.")]
+    async fn list_thread_types(&self) -> Result<String, String> {
+        self.with_store(|s| s.thread_types())
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for GreenChains {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(
+                Implementation::new("green-chains", env!("CARGO_PKG_VERSION"))
+                    .with_title("Green Chains")
+                    .with_description(
+                        "Tracker of work tasks that stall while they wait on other people",
+                    ),
+            )
+            .with_instructions(INSTRUCTIONS)
+    }
+}

@@ -1,0 +1,334 @@
+use green_chains::store::{
+    BeadUpdate, LimitReached, NewBead, NewThread, PersonInput, RefInput, Store, human_duration,
+};
+
+fn thread(title: &str) -> NewThread {
+    NewThread {
+        title: title.into(),
+        ..Default::default()
+    }
+}
+
+fn bead(title: &str) -> NewBead {
+    NewBead {
+        title: Some(title.into()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn migrations_apply_once_and_are_idempotent() {
+    let dir = std::env::temp_dir().join(format!("gc-test-{}", std::process::id()));
+    let path = dir.join("nested").join("gc.db");
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 3);
+    assert_eq!(s.limit().unwrap(), Some(7));
+    drop(s);
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 3);
+    assert_eq!(s.thread_types().unwrap().len(), 3);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn typed_thread_starts_at_first_stage_and_walks_templates() {
+    let mut s = Store::open_in_memory().unwrap();
+    let t = s
+        .open_thread(NewThread {
+            title: "Bump EKS to 1.31".into(),
+            thread_type: Some("change".into()),
+            source: Some("ticket".into()),
+            refs: vec![RefInput {
+                kind: "ticket".into(),
+                url: "https://jira.example/INFRA-1".into(),
+                label: None,
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(t.beads.len(), 1);
+    assert_eq!(t.beads[0].title, "Open PR");
+    assert_eq!(t.beads[0].created_by, "claude");
+    assert_eq!(t.suggested_next_stages.len(), 3);
+
+    // No title: the next unused template is picked, and the head is closed.
+    let t = s
+        .add_bead(t.id, NewBead::default(), true, Some("PR 42 opened"))
+        .unwrap();
+    assert_eq!(t.beads.len(), 2);
+    assert_eq!(t.beads[0].status, "done");
+    assert!(t.beads[0].ended_at.is_some());
+    assert_eq!(t.beads[0].notes.as_deref(), Some("PR 42 opened"));
+    assert_eq!(t.beads[1].stage_key.as_deref(), Some("review"));
+
+    // Jump to a named stage.
+    let t = s
+        .add_bead(
+            t.id,
+            NewBead {
+                stage_key: Some("apply_prod".into()),
+                ..Default::default()
+            },
+            true,
+            None,
+        )
+        .unwrap();
+    assert_eq!(t.beads[2].title, "Apply to prod");
+    assert_eq!(
+        t.suggested_next_stages
+            .iter()
+            .map(|s| s.key.as_str())
+            .collect::<Vec<_>>(),
+        ["mgmt_approval"]
+    );
+}
+
+#[test]
+fn free_beads_on_untyped_thread() {
+    let mut s = Store::open_in_memory().unwrap();
+    let t = s.open_thread(thread("Ask from Slack")).unwrap();
+    assert!(t.beads.is_empty());
+    let t = s.add_bead(t.id, bead("Clarify"), true, None).unwrap();
+    let t = s.add_bead(t.id, bead("Do it"), true, None).unwrap();
+    assert_eq!(
+        t.beads
+            .iter()
+            .map(|b| b.status.as_str())
+            .collect::<Vec<_>>(),
+        ["done", "active"]
+    );
+    assert!(
+        s.add_bead(t.id, NewBead::default(), true, None).is_err(),
+        "untyped bead needs a title"
+    );
+    assert!(
+        s.add_bead(t.id, bead("Extra"), false, None).is_err(),
+        "open head blocks without close_current"
+    );
+}
+
+#[test]
+fn waiting_on_shows_in_open_list() {
+    let mut s = Store::open_in_memory().unwrap();
+    let a = s.open_thread(thread("A")).unwrap();
+    s.add_bead(a.id, bead("Peer approval"), true, None).unwrap();
+    s.update_bead(
+        a.id,
+        BeadUpdate {
+            status: Some("waiting".into()),
+            people: vec![PersonInput {
+                name: "@dana".into(),
+                role: Some("waiting_on".into()),
+            }],
+            note: Some("pinged in Slack".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // Same person found again by a different spelling, not duplicated.
+    s.update_bead(
+        a.id,
+        BeadUpdate {
+            people: vec![PersonInput {
+                name: "Dana".into(),
+                role: Some("reviewer".into()),
+            }],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let list = s.list_open().unwrap();
+    assert_eq!(list.open, 1);
+    assert_eq!(list.limit, Some(7));
+    assert_eq!(list.slots_left, Some(6));
+    let head = &list.threads[0];
+    assert_eq!(head.bead_status.as_deref(), Some("waiting"));
+    assert_eq!(head.waiting_on, vec!["dana".to_string()]);
+    let shown = s.show_thread(a.id).unwrap();
+    assert_eq!(shown.beads[0].people.len(), 2);
+}
+
+#[test]
+fn close_bead_with_backfilled_time_and_guards() {
+    let mut s = Store::open_in_memory().unwrap();
+    let t = s.open_thread(thread("T")).unwrap();
+    let t = s
+        .add_bead(
+            t.id,
+            NewBead {
+                title: Some("Review".into()),
+                started_at: Some("2026-12-01T10:00:00+03:00".into()),
+                ..Default::default()
+            },
+            true,
+            None,
+        )
+        .unwrap();
+    assert_eq!(t.beads[0].started_at, "2026-12-01T07:00:00.000Z");
+    assert!(
+        s.close_bead(t.id, "done", None, Some("2026-11-30T00:00:00Z"))
+            .is_err(),
+        "end before start"
+    );
+    assert!(s.close_bead(t.id, "maybe", None, None).is_err());
+    let t = s
+        .close_bead(t.id, "done", Some("approved"), Some("2026-12-03T11:00:00Z"))
+        .unwrap();
+    assert_eq!(t.beads[0].duration, "2d 4h");
+    assert!(
+        s.close_bead(t.id, "done", None, None).is_err(),
+        "no open bead left"
+    );
+}
+
+#[test]
+fn finish_and_drop_close_the_head() {
+    let mut s = Store::open_in_memory().unwrap();
+    let a = s
+        .open_thread(NewThread {
+            title: "A".into(),
+            thread_type: Some("ask".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let b = s
+        .open_thread(NewThread {
+            title: "B".into(),
+            thread_type: Some("ask".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let a = s.finish_thread(a.id, "done", Some("shipped")).unwrap();
+    assert_eq!(a.status, "done");
+    assert_eq!(a.beads[0].status, "done");
+    assert_eq!(a.description.as_deref(), Some("shipped"));
+    let b = s.finish_thread(b.id, "dropped", None).unwrap();
+    assert_eq!(b.beads[0].status, "skipped");
+    assert!(
+        s.finish_thread(b.id, "done", None).is_err(),
+        "already closed"
+    );
+    assert!(
+        s.add_bead(b.id, bead("x"), true, None).is_err(),
+        "closed thread takes no beads"
+    );
+    assert_eq!(s.list_open().unwrap().open, 0);
+}
+
+#[test]
+fn limit_of_seven_is_reported_with_open_threads() {
+    let mut s = Store::open_in_memory().unwrap();
+    let mut ids = vec![];
+    for i in 1..=7 {
+        ids.push(s.open_thread(thread(&format!("Task {i}"))).unwrap().id);
+    }
+    let e = s.open_thread(thread("Task 8")).unwrap_err();
+    let limit = e
+        .downcast_ref::<LimitReached>()
+        .expect("LimitReached error");
+    assert_eq!(limit.limit, 7);
+    assert_eq!(limit.open.len(), 7);
+    let msg = e.to_string();
+    assert!(msg.contains("7 of 7"), "{msg}");
+    assert!(msg.contains("Task 3"), "{msg}");
+
+    // Nothing was written by the failed attempt.
+    assert_eq!(s.list_open().unwrap().open, 7);
+
+    s.finish_thread(ids[0], "dropped", None).unwrap();
+    s.open_thread(thread("Task 8")).unwrap();
+    let e = s.reopen_thread(ids[0]).unwrap_err();
+    assert!(e.downcast_ref::<LimitReached>().is_some());
+}
+
+#[test]
+fn branches_and_refs_lookup() {
+    let mut s = Store::open_in_memory().unwrap();
+    let parent = s
+        .open_thread(NewThread {
+            title: "EKS upgrade".into(),
+            thread_type: Some("change".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let head = parent.beads[0].id;
+    let url = "https://example.slack.com/archives/C1/p1";
+    let child = s
+        .open_thread(NewThread {
+            title: "IAM fix first".into(),
+            parent_bead_id: Some(head),
+            first_bead: Some(NewBead {
+                title: Some("Open PR".into()),
+                refs: vec![RefInput {
+                    kind: "slack".into(),
+                    url: url.into(),
+                    label: None,
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(child.parent_thread.as_ref().unwrap().id, parent.id);
+    assert_eq!(s.show_thread(parent.id).unwrap().branches[0].id, child.id);
+    assert_eq!(s.find_by_ref(url).unwrap()[0].id, child.id);
+    assert!(s.find_by_ref("https://nowhere").unwrap().is_empty());
+    assert!(
+        s.open_thread(NewThread {
+            title: "x".into(),
+            parent_bead_id: Some(9999),
+            ..Default::default()
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn bad_inputs_are_rejected_cleanly() {
+    let mut s = Store::open_in_memory().unwrap();
+    assert!(s.open_thread(thread("  ")).is_err());
+    let e = s
+        .open_thread(NewThread {
+            title: "x".into(),
+            thread_type: Some("nope".into()),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert!(e.to_string().contains("change"), "{e}");
+    assert!(
+        s.open_thread(NewThread {
+            title: "x".into(),
+            source: Some("email".into()),
+            ..Default::default()
+        })
+        .is_err()
+    );
+    let e = s
+        .open_thread(NewThread {
+            title: "x".into(),
+            refs: vec![RefInput {
+                kind: "jira".into(),
+                url: "u".into(),
+                label: None,
+            }],
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert!(e.to_string().contains("ref kind"), "{e}");
+    assert_eq!(
+        s.list_open().unwrap().open,
+        0,
+        "failed opens leave nothing behind"
+    );
+    assert!(s.show_thread(42).is_err());
+}
+
+#[test]
+fn durations_read_well() {
+    assert_eq!(human_duration(0.2), "12m");
+    assert_eq!(human_duration(3.0), "3h");
+    assert_eq!(human_duration(3.5), "3h 30m");
+    assert_eq!(human_duration(48.0), "2d");
+    assert_eq!(human_duration(52.0), "2d 4h");
+}

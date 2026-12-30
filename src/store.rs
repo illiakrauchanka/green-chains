@@ -1,0 +1,1214 @@
+//! The Green Chains database: migrations and every read and write the MCP
+//! tools need. Everything here is synchronous rusqlite, so it can be tested
+//! without the MCP layer.
+
+use std::path::Path;
+
+use anyhow::{Context, Result, anyhow, bail};
+use chrono::{DateTime, SecondsFormat, Utc};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::Serialize;
+
+/// Migrations in order. The database's `user_version` is the number of
+/// migrations already applied.
+const MIGRATIONS: &[(&str, &str)] = &[
+    ("0001_init", include_str!("../migrations/0001_init.sql")),
+    (
+        "0002_seed_thread_types",
+        include_str!("../migrations/0002_seed_thread_types.sql"),
+    ),
+    (
+        "0003_open_thread_limit",
+        include_str!("../migrations/0003_open_thread_limit.sql"),
+    ),
+];
+
+/// The message the open thread limit triggers raise.
+pub const LIMIT_MESSAGE: &str = "open thread limit reached";
+
+pub const THREAD_SOURCES: &[&str] = &["slack", "ticket", "ciso", "wiz", "cve", "self", "other"];
+pub const REF_KINDS: &[&str] = &["ticket", "slack", "wiz", "cve", "pr", "mr", "doc", "other"];
+pub const PERSON_ROLES: &[&str] = &[
+    "owner",
+    "reviewer",
+    "approver",
+    "waiting_on",
+    "requester",
+    "involved",
+];
+
+pub struct Store {
+    conn: Connection,
+}
+
+// ---------------------------------------------------------------------------
+// Inputs
+
+#[derive(Debug, Clone, Default)]
+pub struct RefInput {
+    pub kind: String,
+    pub url: String,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PersonInput {
+    pub name: String,
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct NewThread {
+    pub title: String,
+    pub thread_type: Option<String>,
+    pub source: Option<String>,
+    pub description: Option<String>,
+    pub parent_bead_id: Option<i64>,
+    pub refs: Vec<RefInput>,
+    pub first_bead: Option<NewBead>,
+    pub created_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct NewBead {
+    pub title: Option<String>,
+    pub stage_key: Option<String>,
+    pub status: Option<String>,
+    pub notes: Option<String>,
+    pub people: Vec<PersonInput>,
+    pub refs: Vec<RefInput>,
+    pub started_at: Option<String>,
+    pub created_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BeadUpdate {
+    pub status: Option<String>,
+    pub note: Option<String>,
+    pub people: Vec<PersonInput>,
+    pub refs: Vec<RefInput>,
+}
+
+// ---------------------------------------------------------------------------
+// Outputs
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RefOut {
+    pub id: i64,
+    pub kind: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PersonOut {
+    pub name: String,
+    pub role: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct BeadOut {
+    pub id: i64,
+    pub position: i64,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage_key: Option<String>,
+    pub status: String,
+    pub started_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
+    /// How long the bead took, or how long it has been open so far.
+    pub duration: String,
+    pub hours: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    pub created_by: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<PersonOut>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<RefOut>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ThreadSummary {
+    pub id: i64,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_type: Option<String>,
+    pub source: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ThreadOut {
+    pub id: i64,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_type: Option<String>,
+    pub source: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closed_at: Option<String>,
+    /// Total time from opening to closing, or to now while open.
+    pub age: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_bead_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_thread: Option<ThreadSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<ThreadSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<RefOut>,
+    pub beads: Vec<BeadOut>,
+    /// Stages the thread type usually has that no bead covers yet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub suggested_next_stages: Vec<StageOut>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct HeadOut {
+    pub thread_id: i64,
+    pub thread_title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_type: Option<String>,
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bead_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bead_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bead_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bead_started_at: Option<String>,
+    /// How long the current bead has waited, for example "2d 4h".
+    pub waited: String,
+    pub hours_open: f64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting_on: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<RefOut>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct OpenThreads {
+    pub open: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slots_left: Option<i64>,
+    pub threads: Vec<HeadOut>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct StageOut {
+    pub position: i64,
+    pub key: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ThreadTypeOut {
+    pub key: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub stages: Vec<StageOut>,
+}
+
+// ---------------------------------------------------------------------------
+// Errors
+
+/// The open thread limit was hit. Carries the open threads so the caller
+/// can ask which one to finish or drop.
+#[derive(Debug)]
+pub struct LimitReached {
+    pub limit: i64,
+    pub open: Vec<HeadOut>,
+}
+
+impl std::fmt::Display for LimitReached {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(
+            f,
+            "Open thread limit reached: {} of {} threads are open. Finish or drop one of them \
+             first (finish_thread), then try again. Ask the user which one if it is not obvious.",
+            self.open.len(),
+            self.limit
+        )?;
+        writeln!(f, "Open threads, longest waiting first:")?;
+        for h in &self.open {
+            let head = h.bead_title.as_deref().unwrap_or("no open bead");
+            writeln!(
+                f,
+                "  #{} {}: {} ({})",
+                h.thread_id, h.thread_title, head, h.waited
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for LimitReached {}
+
+// ---------------------------------------------------------------------------
+// Time helpers
+
+/// Current time in the schema's format: UTC, RFC 3339, milliseconds.
+pub fn now() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+/// Parse any RFC 3339 time and write it in the schema's format.
+pub fn normalize_time(input: &str) -> Result<String> {
+    let parsed = DateTime::parse_from_rfc3339(input.trim()).with_context(|| {
+        format!("'{input}' is not an RFC 3339 time, for example 2026-12-30T23:15:00Z")
+    })?;
+    Ok(parsed
+        .with_timezone(&Utc)
+        .to_rfc3339_opts(SecondsFormat::Millis, true))
+}
+
+fn parse_time(s: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|d| d.with_timezone(&Utc))
+}
+
+fn hours_between(start: &str, end: Option<&str>) -> f64 {
+    let Some(start) = parse_time(start) else {
+        return 0.0;
+    };
+    let end = end.and_then(parse_time).unwrap_or_else(Utc::now);
+    let secs = (end - start).num_seconds().max(0);
+    (secs as f64 / 3600.0 * 100.0).round() / 100.0
+}
+
+/// Short human duration: "45m", "3h 10m", "2d 4h".
+pub fn human_duration(hours: f64) -> String {
+    let minutes = (hours * 60.0).round() as i64;
+    if minutes < 60 {
+        return format!("{minutes}m");
+    }
+    let (days, rem) = (minutes / 1440, minutes % 1440);
+    let (h, m) = (rem / 60, rem % 60);
+    if days > 0 {
+        if h > 0 {
+            format!("{days}d {h}h")
+        } else {
+            format!("{days}d")
+        }
+    } else if m > 0 {
+        format!("{h}h {m}m")
+    } else {
+        format!("{h}h")
+    }
+}
+
+fn check_enum(field: &str, value: &str, allowed: &[&str]) -> Result<()> {
+    if allowed.contains(&value) {
+        Ok(())
+    } else {
+        bail!(
+            "{field} must be one of {}, got '{value}'",
+            allowed.join(", ")
+        )
+    }
+}
+
+fn check_created_by(value: Option<&str>) -> Result<&str> {
+    let v = value.unwrap_or("claude");
+    check_enum("created_by", v, &["user", "claude"])?;
+    Ok(v)
+}
+
+fn is_limit_error(e: &rusqlite::Error) -> bool {
+    e.to_string().contains(LIMIT_MESSAGE)
+}
+
+// ---------------------------------------------------------------------------
+// Store
+
+impl Store {
+    /// Open (or create) the database at `path` and apply pending migrations.
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir)
+                .with_context(|| format!("cannot create {}", dir.display()))?;
+        }
+        let conn = Connection::open(path)
+            .with_context(|| format!("cannot open database {}", path.display()))?;
+        Self::from_connection(conn)
+    }
+
+    /// A fresh in-memory database, for tests.
+    pub fn open_in_memory() -> Result<Self> {
+        Self::from_connection(Connection::open_in_memory()?)
+    }
+
+    fn from_connection(conn: Connection) -> Result<Self> {
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        // WAL lets a future UI read while the MCP server writes. In memory
+        // databases ignore it.
+        let _: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+        let mut store = Store { conn };
+        store.migrate()?;
+        Ok(store)
+    }
+
+    fn migrate(&mut self) -> Result<()> {
+        let applied: i64 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if applied as usize > MIGRATIONS.len() {
+            bail!(
+                "database schema version {applied} is newer than this server knows ({}); update green-chains-mcp",
+                MIGRATIONS.len()
+            );
+        }
+        for (i, (name, sql)) in MIGRATIONS.iter().enumerate().skip(applied as usize) {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(sql)
+                .with_context(|| format!("migration {name} failed"))?;
+            tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
+    pub fn schema_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?)
+    }
+
+    /// Run a closure in a transaction. A failure rolls everything back.
+    fn write<T>(&mut self, f: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
+        let tx = self.conn.transaction()?;
+        let out = f(&tx)?;
+        tx.commit()?;
+        Ok(out)
+    }
+
+    pub fn limit(&self) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'max_open_threads'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    fn limit_error(&self) -> anyhow::Error {
+        match (self.limit(), self.list_open()) {
+            (Ok(Some(limit)), Ok(open)) => LimitReached {
+                limit,
+                open: open.threads,
+            }
+            .into(),
+            _ => anyhow!("open thread limit reached: finish or drop a thread first"),
+        }
+    }
+
+    // --- threads ----------------------------------------------------------
+
+    /// Open a new thread. If no first bead is given and the thread type has
+    /// stage templates, the first template becomes the first bead.
+    pub fn open_thread(&mut self, input: NewThread) -> Result<ThreadOut> {
+        let title = input.title.trim().to_string();
+        if title.is_empty() {
+            bail!("title must not be empty");
+        }
+        let source = input.source.clone().unwrap_or_else(|| "other".into());
+        check_enum("source", &source, THREAD_SOURCES)?;
+        let created_by = check_created_by(input.created_by.as_deref())?.to_string();
+
+        let result = self.write(|tx| {
+            let type_id = match &input.thread_type {
+                Some(key) => Some(thread_type_id(tx, key)?),
+                None => None,
+            };
+            if let Some(parent) = input.parent_bead_id {
+                let exists: bool = tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM beads WHERE id = ?1)",
+                    [parent],
+                    |r| r.get(0),
+                )?;
+                if !exists {
+                    bail!("parent bead {parent} does not exist");
+                }
+            }
+            let ts = now();
+            tx.execute(
+                "INSERT INTO threads (title, thread_type_id, parent_bead_id, source, description, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+                params![title, type_id, input.parent_bead_id, source, input.description, ts],
+            )?;
+            let thread_id = tx.last_insert_rowid();
+            for r in &input.refs {
+                insert_ref(tx, Some(thread_id), None, r)?;
+            }
+            let mut first = input.first_bead.clone();
+            if first.is_none() && type_id.is_some() {
+                first = Some(NewBead::default());
+            }
+            if let Some(mut bead) = first {
+                if bead.created_by.is_none() {
+                    bead.created_by = Some(created_by.clone());
+                }
+                insert_bead(tx, thread_id, &bead)?;
+            }
+            Ok(thread_id)
+        });
+
+        match result {
+            Ok(id) => self.show_thread(id),
+            Err(e)
+                if e.downcast_ref::<rusqlite::Error>()
+                    .is_some_and(is_limit_error) =>
+            {
+                Err(self.limit_error())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Finish a thread as done, or drop it. The open bead, if any, is closed
+    /// first: done when the thread is done, skipped when it is dropped.
+    pub fn finish_thread(
+        &mut self,
+        thread_id: i64,
+        status: &str,
+        note: Option<&str>,
+    ) -> Result<ThreadOut> {
+        check_enum("status", status, &["done", "dropped"])?;
+        self.write(|tx| {
+            let current = thread_status(tx, thread_id)?;
+            if current != "open" {
+                bail!("thread {thread_id} is already {current}");
+            }
+            let ts = now();
+            if let Some(bead_id) = open_bead_id(tx, thread_id)? {
+                let bead_status = if status == "done" { "done" } else { "skipped" };
+                close_bead_tx(tx, bead_id, bead_status, None, &ts)?;
+            }
+            if let Some(note) = note.filter(|n| !n.trim().is_empty()) {
+                append_thread_description(tx, thread_id, note)?;
+            }
+            tx.execute(
+                "UPDATE threads SET status = ?2, closed_at = ?3, updated_at = ?3 WHERE id = ?1",
+                params![thread_id, status, ts],
+            )?;
+            Ok(())
+        })?;
+        self.show_thread(thread_id)
+    }
+
+    /// Reopen a done or dropped thread. Subject to the open thread limit.
+    pub fn reopen_thread(&mut self, thread_id: i64) -> Result<ThreadOut> {
+        let result = self.write(|tx| {
+            let current = thread_status(tx, thread_id)?;
+            if current == "open" {
+                bail!("thread {thread_id} is already open");
+            }
+            tx.execute(
+                "UPDATE threads SET status = 'open', closed_at = NULL, updated_at = ?2 WHERE id = ?1",
+                params![thread_id, now()],
+            )?;
+            Ok(())
+        });
+        match result {
+            Ok(()) => self.show_thread(thread_id),
+            Err(e)
+                if e.downcast_ref::<rusqlite::Error>()
+                    .is_some_and(is_limit_error) =>
+            {
+                Err(self.limit_error())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    // --- beads ------------------------------------------------------------
+
+    /// Add a bead to an open thread. When `close_current` is set and the
+    /// thread has an open bead, that bead is closed as done first, in the
+    /// same transaction, so the thread moves forward one stage.
+    pub fn add_bead(
+        &mut self,
+        thread_id: i64,
+        bead: NewBead,
+        close_current: bool,
+        close_note: Option<&str>,
+    ) -> Result<ThreadOut> {
+        self.write(|tx| {
+            let current = thread_status(tx, thread_id)?;
+            if current != "open" {
+                bail!("thread {thread_id} is {current}; reopen it before adding beads");
+            }
+            if let Some(open) = open_bead_id(tx, thread_id)? {
+                if !close_current {
+                    bail!(
+                        "thread {thread_id} already has an open bead ({open}). Close it first \
+                         (close_bead) or call add_bead with close_current = true"
+                    );
+                }
+                let ts = match &bead.started_at {
+                    Some(t) => normalize_time(t)?,
+                    None => now(),
+                };
+                close_bead_tx(tx, open, "done", close_note, &ts)?;
+            }
+            insert_bead(tx, thread_id, &bead)?;
+            Ok(())
+        })?;
+        self.show_thread(thread_id)
+    }
+
+    /// Close the open bead of a thread as done or skipped.
+    pub fn close_bead(
+        &mut self,
+        thread_id: i64,
+        status: &str,
+        note: Option<&str>,
+        ended_at: Option<&str>,
+    ) -> Result<ThreadOut> {
+        check_enum("status", status, &["done", "skipped"])?;
+        let ts = match ended_at {
+            Some(t) => normalize_time(t)?,
+            None => now(),
+        };
+        self.write(|tx| {
+            thread_status(tx, thread_id)?;
+            let Some(bead_id) = open_bead_id(tx, thread_id)? else {
+                bail!("thread {thread_id} has no open bead to close");
+            };
+            close_bead_tx(tx, bead_id, status, note, &ts)
+        })?;
+        self.show_thread(thread_id)
+    }
+
+    /// Change the open bead of a thread: switch between active and waiting,
+    /// add a note, people or refs.
+    pub fn update_bead(&mut self, thread_id: i64, update: BeadUpdate) -> Result<ThreadOut> {
+        if let Some(s) = &update.status {
+            check_enum("status", s, &["active", "waiting"])?;
+        }
+        self.write(|tx| {
+            thread_status(tx, thread_id)?;
+            let Some(bead_id) = open_bead_id(tx, thread_id)? else {
+                bail!("thread {thread_id} has no open bead; add one with add_bead");
+            };
+            let ts = now();
+            if let Some(s) = &update.status {
+                tx.execute(
+                    "UPDATE beads SET status = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![bead_id, s, ts],
+                )?;
+            }
+            if let Some(note) = update.note.as_deref() {
+                append_bead_note(tx, bead_id, note)?;
+            }
+            for p in &update.people {
+                attach_person(tx, bead_id, p, default_role(update.status.as_deref()))?;
+            }
+            for r in &update.refs {
+                insert_ref(tx, None, Some(bead_id), r)?;
+            }
+            touch_bead(tx, bead_id, &ts)?;
+            touch_thread(tx, thread_id, &ts)?;
+            Ok(())
+        })?;
+        self.show_thread(thread_id)
+    }
+
+    // --- reads ------------------------------------------------------------
+
+    /// Open threads with their head bead, longest waiting first.
+    pub fn list_open(&self) -> Result<OpenThreads> {
+        let mut stmt = self.conn.prepare(
+            "SELECT h.thread_id, h.thread_title, tt.key, h.source, h.bead_id, h.bead_title,
+                    h.bead_status, h.bead_started_at, t.created_at
+             FROM thread_heads h
+             JOIN threads t ON t.id = h.thread_id
+             LEFT JOIN thread_types tt ON tt.id = t.thread_type_id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, String>(8)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        let mut threads = Vec::with_capacity(rows.len());
+        for (
+            thread_id,
+            thread_title,
+            thread_type,
+            source,
+            bead_id,
+            bead_title,
+            bead_status,
+            started,
+            created,
+        ) in rows
+        {
+            // A thread with no open bead has waited since its last change.
+            let since = match &started {
+                Some(s) => s.clone(),
+                None => self.last_activity(thread_id).unwrap_or(created),
+            };
+            let hours = hours_between(&since, None);
+            let waiting_on = match bead_id {
+                Some(b) => bead_people(&self.conn, b)?
+                    .into_iter()
+                    .filter(|p| p.role == "waiting_on")
+                    .map(|p| p.name)
+                    .collect(),
+                None => vec![],
+            };
+            threads.push(HeadOut {
+                thread_id,
+                thread_title,
+                thread_type,
+                source,
+                bead_id,
+                bead_title,
+                bead_status,
+                bead_started_at: started,
+                waited: human_duration(hours),
+                hours_open: hours,
+                waiting_on,
+                refs: refs_for(&self.conn, Some(thread_id), None)?,
+            });
+        }
+        threads.sort_by(|a, b| b.hours_open.total_cmp(&a.hours_open));
+        let open = threads.len() as i64;
+        let limit = self.limit()?;
+        Ok(OpenThreads {
+            open,
+            limit,
+            slots_left: limit.map(|l| (l - open).max(0)),
+            threads,
+        })
+    }
+
+    fn last_activity(&self, thread_id: i64) -> Option<String> {
+        self.conn
+            .query_row(
+                "SELECT max(coalesce(ended_at, started_at)) FROM beads WHERE thread_id = ?1",
+                [thread_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten()
+    }
+
+    /// One thread with all its beads, refs, people, parent and branches.
+    pub fn show_thread(&self, thread_id: i64) -> Result<ThreadOut> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT t.id, t.title, tt.key, t.source, t.status, t.description, t.created_at,
+                        t.updated_at, t.closed_at, t.parent_bead_id, t.thread_type_id
+                 FROM threads t LEFT JOIN thread_types tt ON tt.id = t.thread_type_id
+                 WHERE t.id = ?1",
+                [thread_id],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, String>(7)?,
+                        r.get::<_, Option<String>>(8)?,
+                        r.get::<_, Option<i64>>(9)?,
+                        r.get::<_, Option<i64>>(10)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(|| anyhow!("thread {thread_id} does not exist"))?;
+        let (
+            id,
+            title,
+            thread_type,
+            source,
+            status,
+            description,
+            created_at,
+            updated_at,
+            closed_at,
+            parent_bead_id,
+            type_id,
+        ) = row;
+
+        let mut stmt = self.conn.prepare(
+            "SELECT b.id, b.position, b.title, st.key, b.status, b.started_at, b.ended_at,
+                    b.notes, b.created_by, b.stage_template_id
+             FROM beads b LEFT JOIN stage_templates st ON st.id = b.stage_template_id
+             WHERE b.thread_id = ?1 ORDER BY b.position",
+        )?;
+        let raw = stmt
+            .query_map([id], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, String>(8)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut beads = Vec::with_capacity(raw.len());
+        for (bid, position, btitle, stage_key, bstatus, started_at, ended_at, notes, created_by) in
+            raw
+        {
+            let hours = hours_between(&started_at, ended_at.as_deref());
+            beads.push(BeadOut {
+                id: bid,
+                position,
+                title: btitle,
+                stage_key,
+                status: bstatus,
+                started_at,
+                ended_at,
+                duration: human_duration(hours),
+                hours,
+                notes,
+                created_by,
+                people: bead_people(&self.conn, bid)?,
+                refs: refs_for(&self.conn, None, Some(bid))?,
+            });
+        }
+
+        let parent_thread = match parent_bead_id {
+            Some(b) => self
+                .conn
+                .query_row(
+                    "SELECT t.id, t.title, tt.key, t.source, t.status FROM beads b
+                     JOIN threads t ON t.id = b.thread_id
+                     LEFT JOIN thread_types tt ON tt.id = t.thread_type_id
+                     WHERE b.id = ?1",
+                    [b],
+                    summary_row,
+                )
+                .optional()?,
+            None => None,
+        };
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id, t.title, tt.key, t.source, t.status FROM threads t
+             JOIN beads b ON b.id = t.parent_bead_id
+             LEFT JOIN thread_types tt ON tt.id = t.thread_type_id
+             WHERE b.thread_id = ?1 ORDER BY t.id",
+        )?;
+        let branches = stmt
+            .query_map([id], summary_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        let suggested_next_stages = if status == "open" {
+            match type_id {
+                Some(tid) => {
+                    let used: Vec<String> =
+                        beads.iter().filter_map(|b| b.stage_key.clone()).collect();
+                    stages_for(&self.conn, tid)?
+                        .into_iter()
+                        .filter(|s| !used.contains(&s.key))
+                        .collect()
+                }
+                None => vec![],
+            }
+        } else {
+            vec![]
+        };
+
+        let age = human_duration(hours_between(&created_at, closed_at.as_deref()));
+        Ok(ThreadOut {
+            id,
+            title,
+            thread_type,
+            source,
+            status,
+            description,
+            created_at,
+            updated_at,
+            closed_at,
+            age,
+            parent_bead_id,
+            parent_thread,
+            branches,
+            refs: refs_for(&self.conn, Some(id), None)?,
+            beads,
+            suggested_next_stages,
+        })
+    }
+
+    /// Threads (any status) that already carry a ref with this url, on the
+    /// thread or on one of its beads. Used to avoid duplicate threads.
+    pub fn find_by_ref(&self, url: &str) -> Result<Vec<ThreadSummary>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT t.id, t.title, tt.key, t.source, t.status
+             FROM refs r
+             LEFT JOIN beads b ON b.id = r.bead_id
+             JOIN threads t ON t.id = coalesce(r.thread_id, b.thread_id)
+             LEFT JOIN thread_types tt ON tt.id = t.thread_type_id
+             WHERE r.url = ?1
+             ORDER BY t.id",
+        )?;
+        Ok(stmt
+            .query_map([url.trim()], summary_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn thread_types(&self) -> Result<Vec<ThreadTypeOut>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, key, name, description FROM thread_types ORDER BY id")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.into_iter()
+            .map(|(id, key, name, description)| {
+                Ok(ThreadTypeOut {
+                    key,
+                    name,
+                    description,
+                    stages: stages_for(&self.conn, id)?,
+                })
+            })
+            .collect()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Transaction helpers
+
+fn summary_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadSummary> {
+    Ok(ThreadSummary {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        thread_type: r.get(2)?,
+        source: r.get(3)?,
+        status: r.get(4)?,
+    })
+}
+
+fn thread_type_id(conn: &Connection, key: &str) -> Result<i64> {
+    conn.query_row("SELECT id FROM thread_types WHERE key = ?1", [key], |r| {
+        r.get(0)
+    })
+    .optional()?
+    .ok_or_else(|| {
+        let known: Vec<String> = conn
+            .prepare("SELECT key FROM thread_types ORDER BY id")
+            .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+            .unwrap_or_default();
+        anyhow!(
+            "unknown thread type '{key}'; known types: {}",
+            known.join(", ")
+        )
+    })
+}
+
+fn thread_status(conn: &Connection, thread_id: i64) -> Result<String> {
+    conn.query_row(
+        "SELECT status FROM threads WHERE id = ?1",
+        [thread_id],
+        |r| r.get(0),
+    )
+    .optional()?
+    .ok_or_else(|| anyhow!("thread {thread_id} does not exist"))
+}
+
+fn open_bead_id(conn: &Connection, thread_id: i64) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row(
+            "SELECT id FROM beads WHERE thread_id = ?1 AND status IN ('active', 'waiting')",
+            [thread_id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+fn stages_for(conn: &Connection, type_id: i64) -> Result<Vec<StageOut>> {
+    let mut stmt = conn.prepare(
+        "SELECT position, key, name FROM stage_templates WHERE thread_type_id = ?1 ORDER BY position",
+    )?;
+    Ok(stmt
+        .query_map([type_id], |r| {
+            Ok(StageOut {
+                position: r.get(0)?,
+                key: r.get(1)?,
+                name: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn default_role(status: Option<&str>) -> &'static str {
+    if status == Some("waiting") {
+        "waiting_on"
+    } else {
+        "involved"
+    }
+}
+
+fn insert_bead(tx: &Transaction, thread_id: i64, bead: &NewBead) -> Result<i64> {
+    let status = bead.status.clone().unwrap_or_else(|| "active".into());
+    check_enum("status", &status, &["active", "waiting"])?;
+    let created_by = check_created_by(bead.created_by.as_deref())?;
+
+    let (type_id,): (Option<i64>,) = tx.query_row(
+        "SELECT thread_type_id FROM threads WHERE id = ?1",
+        [thread_id],
+        |r| Ok((r.get(0)?,)),
+    )?;
+    let position: i64 = tx.query_row(
+        "SELECT coalesce(max(position), 0) + 1 FROM beads WHERE thread_id = ?1",
+        [thread_id],
+        |r| r.get(0),
+    )?;
+
+    // Pick the stage template: the one named by stage_key, or with no
+    // title given, the next template of the type that no bead used yet.
+    let template: Option<(i64, String)> = match (&bead.stage_key, type_id) {
+        (Some(key), Some(tid)) => Some(
+            tx.query_row(
+                "SELECT id, name FROM stage_templates WHERE thread_type_id = ?1 AND key = ?2",
+                params![tid, key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| anyhow!("thread type has no stage '{key}'"))?,
+        ),
+        (Some(key), None) => bail!("stage '{key}' given, but thread {thread_id} has no type"),
+        (None, Some(tid)) if bead.title.is_none() => tx
+            .query_row(
+                "SELECT st.id, st.name FROM stage_templates st
+                 WHERE st.thread_type_id = ?1
+                   AND st.id NOT IN (SELECT stage_template_id FROM beads
+                                     WHERE thread_id = ?2 AND stage_template_id IS NOT NULL)
+                 ORDER BY st.position LIMIT 1",
+                params![tid, thread_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?,
+        _ => None,
+    };
+
+    let title = match (&bead.title, &template) {
+        (Some(t), _) if !t.trim().is_empty() => t.trim().to_string(),
+        (_, Some((_, name))) => name.clone(),
+        _ => bail!("a bead needs a title (or a stage_key on a typed thread)"),
+    };
+    let started_at = match &bead.started_at {
+        Some(t) => normalize_time(t)?,
+        None => now(),
+    };
+
+    tx.execute(
+        "INSERT INTO beads (thread_id, position, stage_template_id, title, status, started_at, notes, created_by, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?6)",
+        params![thread_id, position, template.as_ref().map(|t| t.0), title, status, started_at, bead.notes, created_by],
+    )?;
+    let bead_id = tx.last_insert_rowid();
+    for p in &bead.people {
+        attach_person(tx, bead_id, p, default_role(Some(&status)))?;
+    }
+    for r in &bead.refs {
+        insert_ref(tx, None, Some(bead_id), r)?;
+    }
+    touch_thread(tx, thread_id, &started_at)?;
+    Ok(bead_id)
+}
+
+fn close_bead_tx(
+    tx: &Transaction,
+    bead_id: i64,
+    status: &str,
+    note: Option<&str>,
+    ended_at: &str,
+) -> Result<()> {
+    let started: String = tx.query_row(
+        "SELECT started_at FROM beads WHERE id = ?1",
+        [bead_id],
+        |r| r.get(0),
+    )?;
+    if ended_at < started.as_str() {
+        bail!("end time {ended_at} is before the bead started ({started})");
+    }
+    if let Some(note) = note {
+        append_bead_note(tx, bead_id, note)?;
+    }
+    tx.execute(
+        "UPDATE beads SET status = ?2, ended_at = ?3, updated_at = ?3 WHERE id = ?1",
+        params![bead_id, status, ended_at],
+    )?;
+    let thread_id: i64 = tx.query_row(
+        "SELECT thread_id FROM beads WHERE id = ?1",
+        [bead_id],
+        |r| r.get(0),
+    )?;
+    touch_thread(tx, thread_id, ended_at)?;
+    Ok(())
+}
+
+fn append_bead_note(tx: &Transaction, bead_id: i64, note: &str) -> Result<()> {
+    let note = note.trim();
+    if note.is_empty() {
+        return Ok(());
+    }
+    tx.execute(
+        "UPDATE beads SET notes = CASE WHEN notes IS NULL OR notes = '' THEN ?2 ELSE notes || char(10) || ?2 END
+         WHERE id = ?1",
+        params![bead_id, note],
+    )?;
+    Ok(())
+}
+
+fn append_thread_description(tx: &Transaction, thread_id: i64, note: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE threads SET description = CASE WHEN description IS NULL OR description = '' THEN ?2
+                                               ELSE description || char(10) || ?2 END
+         WHERE id = ?1",
+        params![thread_id, note.trim()],
+    )?;
+    Ok(())
+}
+
+fn touch_thread(tx: &Transaction, thread_id: i64, ts: &str) -> Result<()> {
+    // Never move updated_at backwards when a past time is backfilled.
+    tx.execute(
+        "UPDATE threads SET updated_at = max(updated_at, ?2) WHERE id = ?1",
+        params![thread_id, ts],
+    )?;
+    Ok(())
+}
+
+fn touch_bead(tx: &Transaction, bead_id: i64, ts: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE beads SET updated_at = ?2 WHERE id = ?1",
+        params![bead_id, ts],
+    )?;
+    Ok(())
+}
+
+fn insert_ref(
+    tx: &Transaction,
+    thread_id: Option<i64>,
+    bead_id: Option<i64>,
+    r: &RefInput,
+) -> Result<()> {
+    check_enum("ref kind", &r.kind, REF_KINDS)?;
+    let url = r.url.trim();
+    if url.is_empty() {
+        bail!("ref url must not be empty");
+    }
+    tx.execute(
+        "INSERT INTO refs (thread_id, bead_id, kind, url, label) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![thread_id, bead_id, r.kind, url, r.label],
+    )?;
+    Ok(())
+}
+
+/// Find a person by display name, GitHub login, Slack id or email (case
+/// insensitive), or create them with that display name.
+fn person_id(tx: &Transaction, name: &str) -> Result<i64> {
+    let name = name.trim().trim_start_matches('@');
+    if name.is_empty() {
+        bail!("person name must not be empty");
+    }
+    if let Some(id) = tx
+        .query_row(
+            "SELECT id FROM people
+             WHERE lower(display_name) = lower(?1) OR lower(github_login) = lower(?1)
+                OR lower(slack_user_id) = lower(?1) OR lower(email) = lower(?1)
+             ORDER BY id LIMIT 1",
+            [name],
+            |r| r.get(0),
+        )
+        .optional()?
+    {
+        return Ok(id);
+    }
+    tx.execute("INSERT INTO people (display_name) VALUES (?1)", [name])?;
+    Ok(tx.last_insert_rowid())
+}
+
+fn attach_person(tx: &Transaction, bead_id: i64, p: &PersonInput, default: &str) -> Result<()> {
+    let role = p.role.clone().unwrap_or_else(|| default.to_string());
+    check_enum("role", &role, PERSON_ROLES)?;
+    let pid = person_id(tx, &p.name)?;
+    tx.execute(
+        "INSERT OR IGNORE INTO bead_people (bead_id, person_id, role) VALUES (?1, ?2, ?3)",
+        params![bead_id, pid, role],
+    )?;
+    Ok(())
+}
+
+fn bead_people(conn: &Connection, bead_id: i64) -> Result<Vec<PersonOut>> {
+    let mut stmt = conn.prepare(
+        "SELECT p.display_name, bp.role FROM bead_people bp JOIN people p ON p.id = bp.person_id
+         WHERE bp.bead_id = ?1 ORDER BY bp.role, p.display_name",
+    )?;
+    Ok(stmt
+        .query_map([bead_id], |r| {
+            Ok(PersonOut {
+                name: r.get(0)?,
+                role: r.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn refs_for(
+    conn: &Connection,
+    thread_id: Option<i64>,
+    bead_id: Option<i64>,
+) -> Result<Vec<RefOut>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, kind, url, label FROM refs
+         WHERE (?1 IS NOT NULL AND thread_id = ?1) OR (?2 IS NOT NULL AND bead_id = ?2)
+         ORDER BY id",
+    )?;
+    Ok(stmt
+        .query_map(params![thread_id, bead_id], |r| {
+            Ok(RefOut {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                url: r.get(2)?,
+                label: r.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+}

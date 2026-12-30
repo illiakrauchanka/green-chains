@@ -1,0 +1,27 @@
+[package]
+name = "green-chains"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Green Chains: a local tracker of stalled work tasks, with an MCP server for Claude Code"
+license = "MIT"
+repository = "https://github.com/illiakrauchanka/green-chains"
+readme = "README.md"
+
+[[bin]]
+name = "green-chains-mcp"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rmcp = { version = "3.17", default-features = false, features = ["base64", "macros", "schemars", "server", "transport-io"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std"] }
+
+[dev-dependencies]
+rmcp = { version = "3.17", default-features = false, features = ["base64", "macros", "schemars", "server", "client", "transport-io", "transport-async-rw"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "io-util"] }

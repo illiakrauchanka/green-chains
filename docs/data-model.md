@@ -129,6 +129,7 @@ Time spent per stage, for later analytics, comes straight from `ended_at` minus 
 * Enums are `TEXT` columns with `CHECK` constraints. Adding a value later means a new migration that rebuilds the table, which is the usual SQLite way.
 * Foreign keys need `PRAGMA foreign_keys = ON` on every connection. sqlx turns it on by default. With rusqlite, run the pragma right after opening.
 * `updated_at` is set by the application, not by triggers, to keep the schema simple.
+* The server applies the files in `migrations/` in order and records how many it applied in `PRAGMA user_version`, so a new migration only needs a new numbered file and a line in `src/store.rs`.
 
 ## Not in this version
 
