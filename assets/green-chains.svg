@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 420" width="900" height="420" role="img" aria-label="A hand holding a string of green beads">
+  <defs>
+    <radialGradient id="glow" cx="255" cy="180" r="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1d3b2c"/>
+      <stop offset="1" stop-color="#0d1622"/>
+    </radialGradient>
+    <radialGradient id="bead" cx="0.35" cy="0.3" r="0.75">
+      <stop offset="0" stop-color="#b8ffb0"/>
+      <stop offset="0.45" stop-color="#3ddc5a"/>
+      <stop offset="1" stop-color="#147a2c"/>
+    </radialGradient>
+    <clipPath id="frame"><rect width="900" height="420" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="900" height="420" fill="url(#glow)"/>
+    <!-- speed lines -->
+    <g stroke="#2c5a43" stroke-width="3" stroke-linecap="round" opacity="0.8">
+      <line x1="255" y1="180" x2="-60" y2="60"/>
+      <line x1="255" y1="180" x2="-60" y2="200"/>
+      <line x1="255" y1="180" x2="-40" y2="360"/>
+      <line x1="255" y1="180" x2="60" y2="470"/>
+      <line x1="255" y1="180" x2="200" y2="480"/>
+      <line x1="255" y1="180" x2="360" y2="480"/>
+      <line x1="255" y1="180" x2="520" y2="470"/>
+      <line x1="255" y1="180" x2="620" y2="-40"/>
+      <line x1="255" y1="180" x2="430" y2="-60"/>
+      <line x1="255" y1="180" x2="660" y2="120"/>
+    </g>
+    <!-- string -->
+    <path d="M255,178 C262,240 246,300 260,410" fill="none" stroke="#111" stroke-width="7" stroke-linecap="round"/>
+    <path d="M255,178 C262,240 246,300 260,410" fill="none" stroke="#e8f5e9" stroke-width="2.5" stroke-linecap="round"/>
+    <!-- beads -->
+    <g stroke="#111" stroke-width="5">
+      <circle cx="258" cy="212" r="17" fill="url(#bead)"/>
+      <circle cx="256" cy="252" r="17" fill="url(#bead)"/>
+      <circle cx="253" cy="292" r="17" fill="url(#bead)"/>
+      <circle cx="253" cy="332" r="17" fill="url(#bead)"/>
+      <circle cx="256" cy="372" r="17" fill="#0d1622" stroke="#7d8a96" stroke-dasharray="7 6"/>
+    </g>
+    <g fill="#ffffff" opacity="0.9">
+      <ellipse cx="252" cy="205" rx="5" ry="3.5"/>
+      <ellipse cx="250" cy="245" rx="5" ry="3.5"/>
+      <ellipse cx="247" cy="285" rx="5" ry="3.5"/>
+      <ellipse cx="247" cy="325" rx="5" ry="3.5"/>
+    </g>
+    <!-- sparkles -->
+    <g fill="#d9ffd4">
+      <path d="M300,232 l4,12 l12,4 l-12,4 l-4,12 l-4,-12 l-12,-4 l12,-4 z"/>
+      <path d="M212,300 l3,8 l8,3 l-8,3 l-3,8 l-3,-8 l-8,-3 l8,-3 z"/>
+      <path d="M298,340 l2.5,6 l6,2.5 l-6,2.5 l-2.5,6 l-2.5,-6 l-6,-2.5 l6,-2.5 z"/>
+    </g>
+    <!-- hand reaching down from the top, pinching the string -->
+    <g transform="translate(80,262) scale(0.7,-0.7)" stroke="#111" stroke-width="8" stroke-linejoin="round" stroke-linecap="round">
+      <!-- palm with curled fingers -->
+      <path fill="#f6d3b3" d="M195,470 C192,380 186,322 200,285 C210,258 232,246 258,244 L318,250 C340,253 348,272 336,290 C352,300 352,322 334,332 C348,344 344,366 322,372 L318,470 Z"/>
+      <!-- shading on curled fingers -->
+      <path fill="#e3a982" stroke="none" d="M300,262 L318,256 C334,258 340,272 330,286 C342,298 342,318 328,326 C338,340 334,356 318,362 L300,360 Z"/>
+      <path fill="none" stroke-width="5" d="M300,262 C318,266 330,274 330,286 M300,296 C318,300 330,310 328,326"/>
+      <!-- index finger -->
+      <path fill="#f6d3b3" d="M232,252 C228,210 234,170 246,132 C252,112 272,112 274,132 C272,162 266,204 264,248 Z"/>
+      <!-- thumb -->
+      <path fill="#f6d3b3" d="M202,304 C176,262 184,182 226,128 C238,114 258,120 252,140 C234,172 224,222 228,266 Z"/>
+      <!-- nails and knuckle lines -->
+      <path fill="#fde6d2" stroke-width="4" d="M252,126 C256,118 266,118 268,128 C264,134 256,134 252,126 Z"/>
+      <path fill="none" stroke-width="4" d="M240,196 C246,200 254,200 260,196 M236,226 C242,230 250,230 256,226"/>
+      <!-- sleeve -->
+      <path fill="#1f7a3a" d="M180,470 L190,410 C230,398 290,398 334,410 L340,470 Z"/>
+      <path fill="none" stroke-width="5" d="M210,430 L216,470 M300,428 L296,470"/>
+    </g>
+    <!-- title -->
+    <text x="420" y="200" font-family="'Arial Black', 'Helvetica Neue', Arial, sans-serif" font-size="68" font-weight="900" fill="#3ddc5a" stroke="#111" stroke-width="3" paint-order="stroke">Green Chains</text>
+    <text x="424" y="246" font-family="'Helvetica Neue', Arial, sans-serif" font-size="24" fill="#d7e3ea">every stalled task, one bead at a time</text>
+  </g>
+</svg>

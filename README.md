@@ -1,3 +1,5 @@
+![A hand holding a string of green beads, the last bead still open](assets/green-chains.svg)
+
 # Green Chains
 
 Green Chains is a personal tool for keeping track of work tasks that stall.
