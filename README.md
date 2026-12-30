@@ -1,4 +1,4 @@
-![A hand holding a string of green beads, the last bead still open](assets/green-chains.svg)
+![A hand in a plaid sleeve holding a round holder with strands of green glass beads](assets/green-chains.svg)
 
 # Green Chains
 
