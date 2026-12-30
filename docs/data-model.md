@@ -2,7 +2,7 @@
 
 This is the first version of the Green Chains data model. It lives in SQLite and is written so that a small Rust server (sqlx or rusqlite) can own the database later, with an MCP server and a browser UI on top.
 
-The schema is in [`migrations/0001_init.sql`](../migrations/0001_init.sql). Starter task types are in [`migrations/0002_seed_thread_types.sql`](../migrations/0002_seed_thread_types.sql).
+The schema is in [`migrations/0001_init.sql`](../migrations/0001_init.sql). Starter task types are in [`migrations/0002_seed_thread_types.sql`](../migrations/0002_seed_thread_types.sql), and the open thread limit is in [`migrations/0003_open_thread_limit.sql`](../migrations/0003_open_thread_limit.sql).
 
 ## Vocabulary
 
@@ -93,6 +93,21 @@ There are two kinds of edge:
 2. **Link**: a row in `thread_links` between any two threads.
 
 Branches always start a new thread, so a thread itself stays a simple line of beads. The application should refuse a branch whose parent bead belongs to the same thread or to one of its own descendants.
+
+## Open thread limit
+
+At most seven threads can be open at the same time. This is a work in progress limit: when all seven slots are taken, the way to start something new is to finish a thread (approvals in, pushed, merged) or drop one, and let the new thread take its place.
+
+The limit is stored in the `settings` table under `max_open_threads`, and two triggers from [`migrations/0003_open_thread_limit.sql`](../migrations/0003_open_thread_limit.sql) enforce it:
+
+* Inserting a new open thread fails when the limit is reached.
+* Reopening a `done` or `dropped` thread fails the same way.
+
+Both fail with the message `open thread limit reached: finish or drop a thread first`, which the server and the MCP tools can pass straight back, so Claude knows to ask which thread to close.
+
+Closing a thread and opening its replacement in one transaction works, because the check counts open threads at the moment of each statement.
+
+To change the limit, update the row, for example `UPDATE settings SET value = '10' WHERE key = 'max_open_threads'`. Deleting the row turns the limit off. Lowering the limit below the current number of open threads keeps those threads and only blocks new ones until enough are closed.
 
 ## The thread_heads view
 
