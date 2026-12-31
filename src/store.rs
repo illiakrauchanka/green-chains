@@ -836,6 +836,28 @@ impl Store {
         })
     }
 
+    /// Thread ids for the board: open threads oldest first, then up to
+    /// `closed_limit` closed ones, newest first, when asked for.
+    pub fn thread_ids(&self, include_closed: bool, closed_limit: usize) -> Result<Vec<i64>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM threads WHERE status = 'open' ORDER BY created_at, id")?;
+        let mut ids = stmt
+            .query_map([], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if include_closed {
+            let mut stmt = self.conn.prepare(
+                "SELECT id FROM threads WHERE status <> 'open'
+                 ORDER BY closed_at DESC, id DESC LIMIT ?1",
+            )?;
+            ids.extend(
+                stmt.query_map([closed_limit as i64], |r| r.get::<_, i64>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?,
+            );
+        }
+        Ok(ids)
+    }
+
     fn last_activity(&self, thread_id: i64) -> Option<String> {
         self.conn
             .query_row(

@@ -1,0 +1,99 @@
+//! Green Chains desktop app. Shows the threads from the same SQLite
+//! database the MCP server writes, as strings of beads. Read only.
+
+// No console window on Windows release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use green_chains::{board::Board, resolve_db_path, store::Store};
+use serde::Serialize;
+
+struct AppState {
+    db_path: PathBuf,
+    store: Mutex<Option<Store>>,
+}
+
+#[derive(Serialize)]
+struct BoardReply {
+    db_path: String,
+    #[serde(flatten)]
+    board: Board,
+}
+
+/// Everything the window draws, read fresh on every call.
+#[tauri::command]
+fn board(state: tauri::State<'_, AppState>, include_closed: bool) -> Result<BoardReply, String> {
+    let mut guard = state.store.lock().map_err(|e| e.to_string())?;
+    if guard.is_none() {
+        // Opened lazily so a database that appears later, or a failed
+        // first open, recovers on the next refresh.
+        *guard = Some(Store::open(&state.db_path).map_err(|e| format!("{e:#}"))?);
+    }
+    let store = guard.as_ref().expect("store was just set");
+    match store.board(include_closed) {
+        Ok(board) => Ok(BoardReply {
+            db_path: state.db_path.display().to_string(),
+            board,
+        }),
+        Err(e) => {
+            *guard = None;
+            Err(format!("{e:#}"))
+        }
+    }
+}
+
+/// Open a ref (PR, ticket, Slack link) in the default browser. Only http
+/// and https links, so a stored value can never start another program.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let url = url.trim();
+    let ok = (url.starts_with("https://") || url.starts_with("http://"))
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace());
+    if !ok {
+        return Err("only http and https links can be opened".into());
+    }
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut cmd = std::process::Command::new("xdg-open");
+    cmd.arg(url).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn db_flag() -> Option<PathBuf> {
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        if a == "--db" {
+            return args.next().map(PathBuf::from);
+        }
+        if let Some(p) = a.strip_prefix("--db=") {
+            return Some(PathBuf::from(p));
+        }
+    }
+    None
+}
+
+fn main() {
+    let db_path = match resolve_db_path(db_flag()) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("green-chains-app: {e:#}");
+            std::process::exit(2);
+        }
+    };
+    tauri::Builder::default()
+        .manage(AppState {
+            db_path,
+            store: Mutex::new(None),
+        })
+        .invoke_handler(tauri::generate_handler![board, open_url])
+        .run(tauri::generate_context!())
+        .expect("error while running the Green Chains app");
+}

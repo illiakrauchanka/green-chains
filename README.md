@@ -23,19 +23,18 @@ Claude pushes beads automatically as work moves forward and keeps reviewing open
 
 ## Planned
 
-* A local server written in Rust with a browser UI
 * macOS system notifications that remind you about unclosed chains and open the thread on click
 
 ## Status
 
-The SQLite data model, the MCP server and the Claude Code plugin with hooks work. The browser UI and notifications come next.
+The SQLite data model, the MCP server, the Claude Code plugin with hooks and a read only desktop app work. Notifications come next.
 
 ## Install in Claude Code
 
 Green Chains has two parts: the `green-chains-mcp` binary, written in Rust, and a Claude Code plugin that registers it as an MCP server, adds hooks and teaches Claude when to write beads. The binary needs Rust 1.89 or newer and brings its own SQLite.
 
 ```sh
-cargo install --force --git https://github.com/illiakrauchanka/green-chains
+cargo install --force --git https://github.com/illiakrauchanka/green-chains green-chains
 claude plugin marketplace add illiakrauchanka/green-chains
 claude plugin install green-chains@green-chains
 ```
@@ -48,7 +47,7 @@ If you registered the server by hand before (`claude mcp add ... green-chains`),
 claude mcp remove --scope user green-chains
 ```
 
-To update later, install the binary again with the same `cargo install` line, then run `claude plugin marketplace update green-chains` and `claude plugin update green-chains@green-chains`.
+The repository holds two Rust packages, so `cargo install` needs the package name `green-chains` at the end. To update later, install the binary again with the same `cargo install` line, then run `claude plugin marketplace update green-chains` and `claude plugin update green-chains@green-chains`.
 
 The plugin finds the binary on `PATH` and also in `~/.cargo/bin`, `$CARGO_HOME/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, because Claude Code started from the Dock, Spotlight or an IDE on macOS does not read your shell profile. To use a binary somewhere else, set `GREEN_CHAINS_MCP_BIN` to its full path.
 
@@ -122,6 +121,40 @@ claude plugin validate ./plugin
 ```
 
 The hook code is in `src/hook.rs`, the plugin in `plugin/`, and the marketplace file in `.claude-plugin/marketplace.json`.
+
+## Desktop app
+
+![Green Chains desktop app](assets/app.png)
+
+A small [Tauri](https://tauri.app) app shows your threads the way the picture above does: each open thread hangs from the rail as a strand, done beads are green, the current bead glows (amber when it waits on someone, with their name), and the usual next stages are dashed. Free slots up to the limit of seven are dimmed. Click a thread or a bead for its working time, wall time, notes, people and links; links open in your browser. "Show closed" adds the last 30 closed threads. The window rereads the database every 3 seconds, so beads that Claude writes show up on their own. The app only reads.
+
+It uses the system WebView, so it is a few megabytes, and it reads the same database as the MCP server (`--db`, then `GREEN_CHAINS_DB`, then `~/.green-chains/green-chains.db`). An app started from Finder does not see `GREEN_CHAINS_DB` from your shell profile, so keep the default path or pass `--db`.
+
+Quickest way on macOS, a plain binary:
+
+```sh
+cargo install --force --git https://github.com/illiakrauchanka/green-chains green-chains-app
+green-chains-app
+```
+
+As a real `.app` for the Dock and Spotlight:
+
+```sh
+cargo install tauri-cli --version "^2" --locked
+git clone https://github.com/illiakrauchanka/green-chains && cd green-chains/app/src-tauri
+cargo tauri build --bundles app
+cp -R "../../target/release/bundle/macos/Green Chains.app" /Applications/
+```
+
+The app is not signed, so the first time open it with right click, Open. On Linux it needs the WebKitGTK 4.1 development packages listed in the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
+
+The front end is plain HTML, CSS and JavaScript in `app/ui`, with no Node build step. The Rust side is `app/src-tauri`, and the data it shows comes from `Store::board` in `src/board.rs`. To work on it:
+
+```sh
+cd app/src-tauri && cargo tauri dev -- -- --db /tmp/green-chains.db
+```
+
+Opening `app/ui/index.html` straight in a browser shows sample data, which is handy for layout work.
 
 ## Data model
 

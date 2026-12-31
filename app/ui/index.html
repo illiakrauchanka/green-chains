@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Green Chains</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <h1>Green Chains</h1>
+    </div>
+    <div class="meter" id="meter" title="Open threads against the limit"></div>
+    <div class="controls">
+      <label class="toggle"><input type="checkbox" id="show-closed"> Show closed</label>
+      <span class="updated" id="updated"></span>
+    </div>
+  </header>
+
+  <div class="error" id="error" hidden></div>
+
+  <main id="main">
+    <section class="rack">
+      <div class="holder" aria-hidden="true"></div>
+      <div class="strands" id="strands"></div>
+    </section>
+    <section class="closed" id="closed" hidden>
+      <h2>Closed</h2>
+      <div class="strands small" id="closed-strands"></div>
+    </section>
+  </main>
+
+  <aside class="detail" id="detail" hidden>
+    <button class="close" id="detail-close" title="Close">×</button>
+    <div id="detail-body"></div>
+  </aside>
+
+  <footer class="bottom">
+    <span id="basis"></span>
+    <span id="dbpath"></span>
+  </footer>
+</body>
+</html>

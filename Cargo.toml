@@ -1,6 +1,6 @@
 [package]
 name = "green-chains"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Green Chains: a local tracker of stalled work tasks, with an MCP server for Claude Code"
@@ -26,3 +26,6 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std"] }
 [dev-dependencies]
 rmcp = { version = "3.17", default-features = false, features = ["base64", "macros", "schemars", "server", "client", "transport-io", "transport-async-rw"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "io-util"] }
+
+[workspace]
+members = [".", "app/src-tauri"]

@@ -1,6 +1,7 @@
 //! Green Chains: a tracker of work tasks that stall while they wait on
 //! other people, with an MCP server so Claude Code can read and update it.
 
+pub mod board;
 pub mod hook;
 pub mod schedule;
 pub mod server;
