@@ -66,6 +66,24 @@ fn wait_stats(
     })
 }
 
+/// The Dashboard tab: improvements and toil finished in the last `days`
+/// days (all time with none), by area.
+#[tauri::command]
+fn dashboard(
+    state: tauri::State<'_, AppState>,
+    days: Option<u32>,
+) -> Result<green_chains::dashboard::Dashboard, String> {
+    let mut guard = state.store.lock().map_err(|e| e.to_string())?;
+    if guard.is_none() {
+        *guard = Some(Store::open(&state.db_path).map_err(|e| format!("{e:#}"))?);
+    }
+    let store = guard.as_ref().expect("store was just set");
+    store.dashboard(days).map_err(|e| {
+        *guard = None;
+        format!("{e:#}")
+    })
+}
+
 /// The repo feed column: watched repos and the latest merges and pushes.
 #[tauri::command]
 fn repo_feed(state: tauri::State<'_, AppState>) -> Result<green_chains::feed::Feed, String> {
@@ -188,6 +206,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             board,
             wait_stats,
+            dashboard,
             repo_feed,
             poll_repos_now,
             open_url,

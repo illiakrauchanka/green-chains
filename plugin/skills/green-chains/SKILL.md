@@ -22,6 +22,16 @@ A deadline belongs to the whole thread, not to a bead. Set it with `due` on `ope
 * If the user says there is no deadline, leave it empty. Never guess a date.
 * When a new date comes up later, update it with `set_deadline`.
 
+## Category and area
+
+Every thread gets a category and an area, so the Dashboard can show what the user really improved. Set both on `open_thread`, or later with `set_category`.
+
+* **Category:** `improvement` for a lasting change that makes a system better (automation, reliability, security hardening, cost, speed, a new capability). `toil` for routine upkeep that keeps things running (change a config, grant access, bump a version on request, answer a Slack ask). If it is genuinely unclear, ask the user once.
+* **Area:** the system it touched, lower case, at most two levels: `kubernetes/argocd`, `kubernetes/ingress`, `security`, `aws/iam`, `terraform`, or the repository name. Call `list_areas` first and reuse a name that fits instead of inventing a near duplicate.
+* When the user asks to categorize older threads, go through them (`search_threads`, `show_thread`), propose category and area for each in one short list, and set them with `set_category` once they agree.
+* When the task lives in a Slack thread (the ask came from Slack, or the discussion moved there), attach that link with `set_slack_thread`. The app shows it as a Slack button on the chain.
+* For "what did I improve this month" or a review, use `improvements_report` with `days`.
+
 ## Existing threads
 
 When the user talks about a thread that already exists, open or closed, find it with `search_threads` (a few words of the title) or `find_thread_by_ref`, and change that thread. Never open a new thread to record something about an existing one.

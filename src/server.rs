@@ -30,6 +30,15 @@ add_bead, which closes the current bead as done and starts the next one.
 When opening a thread with no known deadline, ask the user once by what date it is \
 needed. If the answer is vague (\"next week\"), ask for the exact day. If there is \
 no deadline, leave it empty. Never guess a date.
+* Every thread gets a category and an area (open_thread, or set_category later). \
+Category: toil is routine upkeep that keeps things running (change a config, grant \
+access, bump a version on request, answer an ask); improvement is a lasting change that \
+makes a system better (automation, reliability, security hardening, cost, speed). If it \
+is not clear which, ask the user once. Area: the system it touched, lower case, at most \
+two levels, for example kubernetes/argocd, security, aws/iam or a repository name. Call \
+list_areas first and reuse a name that fits. improvements_report feeds the Dashboard.
+* When a task has a Slack thread (the ask came from Slack, or the discussion is there), \
+attach it with set_slack_thread, or as a slack ref on open_thread.
 * The task is finished or no longer needed: finish_thread with done or dropped \
 and a resolution, one short sentence on how it ended.
 * The user talks about a thread that already exists, open or closed: find it \
@@ -143,6 +152,44 @@ pub struct OpenThreadArgs {
     /// the source gave; never guess one.
     #[serde(default)]
     pub due: Option<String>,
+    /// toil (routine upkeep: change a config, grant access, bump on request)
+    /// or improvement (a lasting change that makes a system better).
+    #[serde(default)]
+    pub category: Option<String>,
+    /// The system the task touches, lower case, at most two levels, for
+    /// example "kubernetes/argocd", "security", "aws/iam" or a repository
+    /// name. Reuse a name from list_areas when one fits.
+    #[serde(default)]
+    pub area: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetCategoryArgs {
+    pub thread_id: i64,
+    /// toil or improvement. Leave out to keep it; empty string clears it.
+    #[serde(default)]
+    pub category: Option<String>,
+    /// For example "kubernetes/argocd" or "security". Leave out to keep it;
+    /// empty string clears it.
+    #[serde(default)]
+    pub area: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SlackThreadArgs {
+    pub thread_id: i64,
+    /// The Slack thread link (Copy link on the message). Leave out or empty
+    /// to remove it.
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DashboardArgs {
+    /// Only threads finished in the last this many days, for example 14 or
+    /// 30. Leave out for all time.
+    #[serde(default)]
+    pub days: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -393,6 +440,8 @@ impl GreenChains {
             first_bead: a.first_bead.map(|b| bead(b, created_by.clone())),
             created_by,
             due: a.due,
+            category: a.category,
+            area: a.area,
         };
         self.with_store(|s| s.open_thread(input))
     }
@@ -610,6 +659,51 @@ impl GreenChains {
             end: a.end,
         };
         self.with_store(|s| s.set_work_schedule(update))
+    }
+
+    #[tool(
+        description = "Set or change what kind of work a thread is (category: toil or \
+        improvement) and which system it touched (area, for example kubernetes/argocd), on an \
+        open or closed thread. Fields left out stay as they are; an empty string clears one."
+    )]
+    async fn set_category(
+        &self,
+        Parameters(a): Parameters<SetCategoryArgs>,
+    ) -> Result<String, String> {
+        self.with_store(|s| s.set_category(a.thread_id, a.category.as_deref(), a.area.as_deref()))
+    }
+
+    #[tool(
+        description = "Attach, replace or remove the Slack thread of a thread (open or \
+        closed). Use it when the task lives in a Slack thread, for example the ask came from \
+        Slack or the discussion moved there. The app shows it as a Slack button on the chain."
+    )]
+    async fn set_slack_thread(
+        &self,
+        Parameters(a): Parameters<SlackThreadArgs>,
+    ) -> Result<String, String> {
+        self.with_store(|s| s.set_slack_thread(a.thread_id, a.url.as_deref()))
+    }
+
+    #[tool(
+        description = "Areas (systems) already used on threads, most used first. Check it \
+        before setting an area, and reuse an existing name when it fits."
+    )]
+    async fn list_areas(&self) -> Result<String, String> {
+        self.with_store(|s| s.areas())
+    }
+
+    #[tool(
+        description = "What got done in a period: threads finished as done, split into \
+        improvements and toil, grouped by area, with weekly counts, the list of improvements \
+        and what is still in progress. Use for \"what did I improve this month\" or a \
+        report for a review. Optional days, for example 14 or 30."
+    )]
+    async fn improvements_report(
+        &self,
+        Parameters(a): Parameters<DashboardArgs>,
+    ) -> Result<String, String> {
+        self.with_store(|s| s.dashboard(a.days))
     }
 
     #[tool(description = "List thread types and the stages each type usually goes through.")]

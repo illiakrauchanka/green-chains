@@ -48,6 +48,10 @@ async fn tools_work_over_mcp() -> anyhow::Result<()> {
         "unwatch_repo",
         "repo_feed",
         "delete_thread",
+        "set_category",
+        "list_areas",
+        "improvements_report",
+        "set_slack_thread",
     ] {
         assert!(
             names.contains(&expected.to_string()),

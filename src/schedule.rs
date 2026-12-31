@@ -124,6 +124,11 @@ impl Schedule {
         })
     }
 
+    /// The schedule's time zone.
+    pub fn tz(&self) -> Tz {
+        self.tz
+    }
+
     pub fn hours_per_day(&self) -> f64 {
         (self.end - self.start).num_minutes() as f64 / 60.0
     }

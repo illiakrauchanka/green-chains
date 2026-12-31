@@ -47,6 +47,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0009_repo_feed",
         include_str!("../migrations/0009_repo_feed.sql"),
     ),
+    (
+        "0010_thread_category",
+        include_str!("../migrations/0010_thread_category.sql"),
+    ),
 ];
 
 /// The message the open thread limit triggers raise.
@@ -56,6 +60,11 @@ pub const LIMIT_MESSAGE: &str = "open thread limit reached";
 pub const MAX_SHORT: usize = 120;
 /// Longest single note added to a bead, in characters.
 pub const MAX_NOTE: usize = 200;
+
+/// What kind of work a thread is: routine upkeep or a lasting improvement.
+pub const CATEGORIES: &[&str] = &["toil", "improvement"];
+/// Longest area name, in characters.
+pub const MAX_AREA: usize = 40;
 
 pub const THREAD_SOURCES: &[&str] = &["slack", "ticket", "ciso", "wiz", "cve", "self", "other"];
 pub const REF_KINDS: &[&str] = &["ticket", "slack", "wiz", "cve", "pr", "mr", "doc", "other"];
@@ -102,6 +111,10 @@ pub struct NewThread {
     pub created_by: Option<String>,
     /// Deadline: RFC 3339, or a plain date meaning the end of that working day.
     pub due: Option<String>,
+    /// toil or improvement.
+    pub category: Option<String>,
+    /// The system it touched, for example "kubernetes/argocd".
+    pub area: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -173,6 +186,12 @@ pub struct BeadOut {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AreaCount {
+    pub area: String,
+    pub threads: i64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ThreadSummary {
     pub id: i64,
     pub title: String,
@@ -208,6 +227,16 @@ pub struct ThreadOut {
     /// True when an open thread is past its deadline.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub overdue: bool,
+    /// toil or improvement; absent while not categorized.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// The system it touched, for example "kubernetes/argocd".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area: Option<String>,
+    /// The Slack thread the task lives in: the thread's own slack ref, or
+    /// else the first slack ref on one of its beads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slack_url: Option<String>,
     /// Total time from opening to closing, or to now while open, in
     /// working time.
     pub age: String,
@@ -407,6 +436,50 @@ pub fn human_duration(hours: f64) -> String {
     }
 }
 
+/// A category as stored: None or empty means not categorized.
+fn clean_category(value: Option<&str>) -> Result<Option<String>> {
+    match value
+        .map(|v| v.trim().to_lowercase())
+        .filter(|v| !v.is_empty())
+    {
+        Some(v) => {
+            check_enum("category", &v, CATEGORIES)?;
+            Ok(Some(v))
+        }
+        None => Ok(None),
+    }
+}
+
+/// An area as stored: lower case, words joined with dashes, at most two
+/// levels split by a slash, for example "Kubernetes / Argo CD" becomes
+/// "kubernetes/argo-cd". None or empty means no area.
+pub fn clean_area(value: Option<&str>) -> Result<Option<String>> {
+    let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let parts: Vec<String> = raw
+        .split('/')
+        .map(|p| {
+            p.split_whitespace()
+                .collect::<Vec<_>>()
+                .join("-")
+                .to_lowercase()
+        })
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    if parts.len() > 2 {
+        bail!("an area has at most two levels, for example kubernetes/argocd");
+    }
+    let area = parts.join("/");
+    if area.chars().count() > MAX_AREA {
+        bail!("area is longer than {MAX_AREA} characters; use a short system name");
+    }
+    Ok(Some(area))
+}
+
 fn check_enum(field: &str, value: &str, allowed: &[&str]) -> Result<()> {
     if allowed.contains(&value) {
         Ok(())
@@ -603,6 +676,8 @@ impl Store {
         let source = input.source.clone().unwrap_or_else(|| "other".into());
         check_enum("source", &source, THREAD_SOURCES)?;
         let created_by = check_created_by(input.created_by.as_deref())?.to_string();
+        let category = clean_category(input.category.as_deref())?;
+        let area = clean_area(input.area.as_deref())?;
         let due = match input
             .due
             .as_deref()
@@ -630,9 +705,9 @@ impl Store {
             }
             let ts = now();
             tx.execute(
-                "INSERT INTO threads (title, thread_type_id, parent_bead_id, source, description, created_at, updated_at, due_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
-                params![title, type_id, input.parent_bead_id, source, input.description, ts, due],
+                "INSERT INTO threads (title, thread_type_id, parent_bead_id, source, description, created_at, updated_at, due_at, category, area)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9)",
+                params![title, type_id, input.parent_bead_id, source, input.description, ts, due, category, area],
             )?;
             let thread_id = tx.last_insert_rowid();
             for r in &input.refs {
@@ -957,7 +1032,7 @@ impl Store {
             .query_row(
                 "SELECT t.id, t.title, tt.key, t.source, t.status, t.description, t.created_at,
                         t.updated_at, t.closed_at, t.parent_bead_id, t.thread_type_id, t.resolution,
-                        t.due_at
+                        t.due_at, t.category, t.area
                  FROM threads t LEFT JOIN thread_types tt ON tt.id = t.thread_type_id
                  WHERE t.id = ?1",
                 [thread_id],
@@ -976,6 +1051,8 @@ impl Store {
                         r.get::<_, Option<i64>>(10)?,
                         r.get::<_, Option<String>>(11)?,
                         r.get::<_, Option<String>>(12)?,
+                        r.get::<_, Option<String>>(13)?,
+                        r.get::<_, Option<String>>(14)?,
                     ))
                 },
             )
@@ -995,6 +1072,8 @@ impl Store {
             type_id,
             resolution,
             due_at,
+            category,
+            area,
         ) = row;
 
         let mut stmt = self.conn.prepare(
@@ -1089,6 +1168,12 @@ impl Store {
         );
         let age_wall = human_duration(hours_between(&created_at, closed_at.as_deref()));
         let is_open = status == "open";
+        let thread_refs = refs_for(&self.conn, Some(id), None)?;
+        let slack_url = thread_refs
+            .iter()
+            .chain(beads.iter().flat_map(|b| b.refs.iter()))
+            .find(|r| r.kind == "slack")
+            .map(|r| r.url.clone());
         Ok(ThreadOut {
             id,
             title,
@@ -1103,13 +1188,16 @@ impl Store {
             due: due_label(&sched, due_at.as_deref()),
             overdue: is_overdue(due_at.as_deref(), is_open),
             due_at,
+            category,
+            area,
+            slack_url,
             age,
             age_wall,
             time_basis: sched.describe().basis,
             parent_bead_id,
             parent_thread,
             branches,
-            refs: refs_for(&self.conn, Some(id), None)?,
+            refs: thread_refs,
             beads,
             suggested_next_stages,
         })
@@ -1209,6 +1297,97 @@ impl Store {
             Ok(())
         })?;
         self.show_thread(thread_id)
+    }
+
+    /// Set or change the category and the area of a thread, open or closed.
+    /// A field left as None stays as it is; an empty string clears it.
+    pub fn set_category(
+        &mut self,
+        thread_id: i64,
+        category: Option<&str>,
+        area: Option<&str>,
+    ) -> Result<ThreadOut> {
+        if category.is_none() && area.is_none() {
+            bail!("give a category (toil or improvement), an area, or both");
+        }
+        let category = category.map(|c| clean_category(Some(c))).transpose()?;
+        let area = area.map(|a| clean_area(Some(a))).transpose()?;
+        self.write(|tx| {
+            thread_status(tx, thread_id)?;
+            if let Some(c) = &category {
+                tx.execute(
+                    "UPDATE threads SET category = ?2 WHERE id = ?1",
+                    params![thread_id, c],
+                )?;
+            }
+            if let Some(a) = &area {
+                tx.execute(
+                    "UPDATE threads SET area = ?2 WHERE id = ?1",
+                    params![thread_id, a],
+                )?;
+            }
+            tx.execute(
+                "UPDATE threads SET updated_at = ?2 WHERE id = ?1",
+                params![thread_id, now()],
+            )?;
+            Ok(())
+        })?;
+        self.show_thread(thread_id)
+    }
+
+    /// Set, replace or clear (None or empty) the Slack thread of a thread,
+    /// open or closed. It is stored as the thread's slack ref, so
+    /// find_by_ref and the prompt hook find the thread by that link.
+    pub fn set_slack_thread(&mut self, thread_id: i64, url: Option<&str>) -> Result<ThreadOut> {
+        let url = url.map(str::trim).filter(|u| !u.is_empty());
+        if let Some(u) = url
+            && (!u.starts_with("https://") || u.chars().any(char::is_whitespace))
+        {
+            bail!("give the Slack thread as one https link, for example from Copy link");
+        }
+        self.write(|tx| {
+            thread_status(tx, thread_id)?;
+            tx.execute(
+                "DELETE FROM refs WHERE thread_id = ?1 AND kind = 'slack'",
+                [thread_id],
+            )?;
+            if let Some(u) = url {
+                insert_ref(
+                    tx,
+                    Some(thread_id),
+                    None,
+                    &RefInput {
+                        kind: "slack".into(),
+                        url: u.into(),
+                        label: Some("Slack thread".into()),
+                        summary: None,
+                    },
+                )?;
+            }
+            tx.execute(
+                "UPDATE threads SET updated_at = ?2 WHERE id = ?1",
+                params![thread_id, now()],
+            )?;
+            Ok(())
+        })?;
+        self.show_thread(thread_id)
+    }
+
+    /// Areas already in use, most used first, so new threads reuse the
+    /// same names instead of inventing near duplicates.
+    pub fn areas(&self) -> Result<Vec<AreaCount>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT area, count(*) AS n FROM threads WHERE area IS NOT NULL
+             GROUP BY area ORDER BY n DESC, area",
+        )?;
+        Ok(stmt
+            .query_map([], |r| {
+                Ok(AreaCount {
+                    area: r.get(0)?,
+                    threads: r.get(1)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// Delete a thread with its beads, refs and links. `confirm_title` must

@@ -74,6 +74,10 @@ People sit on beads, not on threads. Everyone involved in a thread is the union 
 
 `threads.resolution` (migration 0007) says how a closed thread ended, in one short line, for example "Resolved by product team without me". `finish_thread` requires it and also writes it as the last note of the bead that gets closed. Reopening a thread clears it. Resolutions and PR summaries are capped at 120 characters and a single bead note at 200, so they stay readable at a glance.
 
+### category and area
+
+`threads.category` (migration 0010) says what kind of work a thread was: `toil` is routine upkeep that keeps things running (change a config, grant access, bump a version on request), `improvement` is a lasting change that makes a system better (automation, reliability, security hardening, cost). Empty means not categorized yet, which is where every thread from before the migration starts. `threads.area` is the system it touched, free text normalized to lower case with dashes for spaces and at most two levels split by a slash, for example `kubernetes/argocd`, `security`, `aws/iam` or a repository name. The Dashboard and `improvements_report` count threads finished as done in a period and group them by the part before the slash. Dropped threads never count as work done.
+
 ### due_at
 
 `threads.due_at` (migration 0008) is the optional deadline of the whole thread, UTC. A plain date like `2027-01-05` is stored as the end of that working day in the work schedule's time zone. Claude sets it only from a concrete date the user or the source gave, and asks for the exact day when it hears something vague like "next week". Answers carry `due` (the deadline in the work time zone) and `overdue`.

@@ -55,7 +55,7 @@ The plugin finds the binary on `PATH` and also in `~/.cargo/bin`, `$CARGO_HOME/b
 
 | Part | What it does |
 | --- | --- |
-| MCP server | The twenty one tools listed below, as `mcp__plugin_green-chains_green-chains__*` |
+| MCP server | The twenty five tools listed below, as `mcp__plugin_green-chains_green-chains__*` |
 | Session start hook | Tells Claude which threads are open, where each one stopped and who it waits on, and lists commits or PRs from earlier sessions that never made it onto a thread |
 | Prompt hook | When a prompt contains a PR, MR, Slack, Jira, Wiz, CVE or issue link, tells Claude whether a thread already has it |
 | Bash hook | After `git commit`, `git push`, `gh pr create` or `merge`, `glab mr create` or `merge`, `terraform`, `tofu` or `terragrunt` `apply` or `destroy`, `helm upgrade` or `install` and `kubectl apply`, tells Claude what ran, in which repo and branch, with the PR or MR link, and which thread already carries that link |
@@ -111,6 +111,10 @@ The database lives at `~/.green-chains/green-chains.db`  and is created on first
 | `set_deadline` | Sets, changes or clears the deadline of an open thread. `open_thread` takes `due` too. A plain date means the end of that working day. |
 | `set_resolution` | Sets or changes the resolution of a closed thread. |
 | `delete_thread` | Deletes a thread, for example a duplicate. Needs the exact title as a check, and Claude asks you first. |
+| `set_category` | Marks a thread, open or closed, as `toil` (routine upkeep) or `improvement` (a lasting change to a system) and sets its `area`, for example `kubernetes/argocd` or `security`. `open_thread` takes both too. |
+| `set_slack_thread` | Attaches, replaces or removes the Slack thread of a thread. The app shows it as a Slack button on the chain that opens the thread. |
+| `list_areas` | Areas already in use, most used first, so Claude reuses the same names. |
+| `improvements_report` | What got done in a period: improvements and toil by area, week by week, the list of improvements and what is on the way. Optional `days`. The Dashboard tab shows the same. |
 | `people_wait_stats` | Who your beads waited on: per person the number of waits, total, average and longest wait in working time, and open waits now. Optional `days`. |
 
 ### Working hours
@@ -135,7 +139,7 @@ The hook code is in `src/hook.rs`, the plugin in `plugin/`, and the marketplace 
 
 ![Green Chains desktop app](assets/app.png)
 
-A small [Tauri](https://tauri.app) app shows your threads the way the picture above does: each open thread hangs from the rail as a strand, done beads are green, the current bead glows (amber when it waits on someone, with their name), and the usual next stages are dashed. A thread with a deadline ends in a red line with a hatched tag, amber within a day and solid red once overdue. Free slots up to the limit of seven are dimmed. Click a thread or a bead for its working time, wall time, notes, people and links; links open in your browser. Every title, note and link has a copy button, a thread has "Copy summary" for Slack, and a bead that waits on someone has a ready request to copy, for example "Hi Alex, could you please review and approve my PR: Bumps the EKS cluster from 1.30 to 1.31." with the PR and ticket links under it. Any http or https address inside a request, a note, a description or a resolution is a link too, so one click opens the PR or the ticket in your browser. The sentence is the PR link's `summary`, which Claude writes from the diff. "Show closed" adds the last 30 closed threads, each with its resolution under the description. The People tab ranks who your beads waited on, in working hours, slowest first, for the last 7, 30 or 90 days or all time; click a name to see every bead that waited on them. The window rereads the database every 3 seconds, so beads that Claude writes show up on their own. The app only reads.
+A small [Tauri](https://tauri.app) app shows your threads the way the picture above does: each open thread hangs from the rail as a strand, done beads are green, the current bead glows (amber when it waits on someone, with their name), and the usual next stages are dashed. A thread with a deadline ends in a red line with a hatched tag, amber within a day and solid red once overdue. Free slots up to the limit of seven are dimmed. Click a thread or a bead for its working time, wall time, notes, people and links; links open in your browser. Every title, note and link has a copy button, a thread has "Copy summary" for Slack, and a bead that waits on someone has a ready request to copy, for example "Hi Alex, could you please review and approve my PR: Bumps the EKS cluster from 1.30 to 1.31." with the PR and ticket links under it. Any http or https address inside a request, a note, a description or a resolution is a link too, so one click opens the PR or the ticket in your browser. The sentence is the PR link's `summary`, which Claude writes from the diff. "Show closed" adds the last 30 closed threads, each with its resolution under the description. The People tab ranks who your beads waited on, in working hours, slowest first, for the last 7, 30 or 90 days or all time; click a name to see every bead that waited on them. The Dashboard tab shows what you improved in the last 7, 14, 30 or 90 days or all time: how many threads were real improvements and how many were toil, a strand of beads per week, every area (system) with improvements in green and toil in slate, the list of improvements with their resolutions, and the improvements still on the way. "Copy report" puts it on the clipboard as text for a review or a standup. Claude sets each thread's category and area as it records the work; to fill in older threads, ask it to "categorize my Green Chains threads". The window rereads the database every 3 seconds, so beads that Claude writes show up on their own. The app only reads.
 
 The column on the right is the repo feed: merged PRs and MRs and direct pushes to the default branch of the repos you watch, newest at the bottom, older ones a scroll up. Self merges and direct pushes get a red tag. Add repos by telling Claude Code, for example "Watch https://github.com/org/repo in Green Chains" (a self hosted GitLab works too). The app checks every 30 minutes, or on Check now, while it runs. It reads tokens from `GITHUB_TOKEN` or `GITLAB_TOKEN`, or from `gh` and `glab` if you are logged in, keeps them in memory only and only reads.
 
@@ -205,6 +209,8 @@ erDiagram
         int parent_bead_id FK "set on a branch"
         text source "slack, ticket, ciso, wiz, cve"
         text status "open, done, dropped"
+        text category "toil, improvement"
+        text area "kubernetes/argocd, security"
         text created_at
         text closed_at
     }

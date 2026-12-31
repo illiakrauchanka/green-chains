@@ -10,10 +10,12 @@ const state = {
   board: null,
   selected: null, // { thread: id, bead: id or null }
   lastOk: null,
-  tab: localStorage.getItem("gc.tab") === "people" ? "people" : "threads",
+  tab: ["people", "dashboard"].includes(localStorage.getItem("gc.tab")) ? localStorage.getItem("gc.tab") : "threads",
   period: localStorage.getItem("gc.period") || "30",
   stats: null,
   openPerson: null,
+  dash: null,
+  openArea: null,
 };
 
 // --- data -------------------------------------------------------------------
@@ -44,11 +46,21 @@ async function fetchStats() {
   return demoStats(days);
 }
 
+async function fetchDashboard() {
+  const days = state.period === "all" ? null : Number(state.period);
+  const tauri = window.__TAURI__;
+  if (tauri && tauri.core) return tauri.core.invoke("dashboard", { days });
+  return demoDashboard(days);
+}
+
 async function refresh() {
   try {
     if (state.tab === "people") {
       state.stats = await fetchStats();
       renderPeople();
+    } else if (state.tab === "dashboard") {
+      state.dash = await fetchDashboard();
+      renderDashboard();
     } else {
       state.board = await fetchBoard();
       render();
@@ -65,14 +77,18 @@ function setTab(tab) {
   state.tab = tab;
   localStorage.setItem("gc.tab", tab);
   const people = tab === "people";
-  $("tab-threads").classList.toggle("active", !people);
+  const dash = tab === "dashboard";
+  const threads = !people && !dash;
+  $("tab-threads").classList.toggle("active", threads);
   $("tab-people").classList.toggle("active", people);
-  $("main").hidden = people;
+  $("tab-dashboard").classList.toggle("active", dash);
+  $("main").hidden = !threads;
   $("people-view").hidden = !people;
-  $("meter").style.visibility = people ? "hidden" : "visible";
-  $("closed-toggle").hidden = people;
-  $("period-box").hidden = !people;
-  if (people) $("detail").hidden = true;
+  $("dash-view").hidden = !dash;
+  $("meter").style.visibility = threads ? "visible" : "hidden";
+  $("closed-toggle").hidden = !threads;
+  $("period-box").hidden = threads;
+  if (!threads) $("detail").hidden = true;
   refresh();
 }
 
@@ -162,6 +178,177 @@ function renderPeople() {
       body.append(sub);
     }
   });
+}
+
+// --- dashboard ----------------------------------------------------------------
+
+function periodText(days) {
+  return days ? `the last ${days} days` : "all time";
+}
+
+function dashText(d) {
+  const t = d.totals;
+  const lines = [`What I improved, ${periodText(d.days)}`];
+  lines.push(`${t.improvements} improvement${t.improvements === 1 ? "" : "s"}, ${t.toil} toil${t.uncategorized ? `, ${t.uncategorized} not categorized` : ""}`);
+  const byArea = (d.areas || []).filter((a) => a.improvements && a.area !== "no area");
+  if (byArea.length) {
+    lines.push("", "By area:");
+    for (const a of byArea) lines.push(`- ${a.area}: ${a.improvements} improvement${a.improvements === 1 ? "" : "s"}${a.toil ? `, ${a.toil} toil` : ""}`);
+  }
+  if ((d.improvements || []).length) {
+    lines.push("", "Improvements:");
+    for (const i of d.improvements) lines.push(`- ${i.title}${i.area ? ` (${i.area})` : ""}${i.resolution ? `: ${i.resolution}` : ""}`);
+  }
+  if ((d.in_progress || []).length) {
+    lines.push("", "In progress:");
+    for (const i of d.in_progress) lines.push(`- ${i.title}${i.area ? ` (${i.area})` : ""}`);
+  }
+  return lines.join("\n");
+}
+
+function tile(value, label, cls) {
+  const t = el("div", "tile" + (cls ? " " + cls : ""));
+  t.append(el("div", "tile-value", String(value)), el("div", "tile-label", label));
+  return t;
+}
+
+// A stacked bar: improvements green, toil slate, not categorized dashed.
+function splitBar(imp, toil, unc, max) {
+  const bar = el("div", "split");
+  const total = imp + toil + unc;
+  bar.style.width = `${Math.max(4, (total / Math.max(max, 1)) * 100)}%`;
+  for (const [n, cls] of [[imp, "imp"], [toil, "toil"], [unc, "unc"]]) {
+    if (!n) continue;
+    const seg = el("span", "seg " + cls);
+    seg.style.flex = String(n);
+    bar.append(seg);
+  }
+  return bar;
+}
+
+function shortDate(iso) {
+  if (!iso) return "";
+  const d = new Date(iso.length === 10 ? iso + "T12:00:00" : iso);
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+function dashItem(i, showArea) {
+  const row = el("button", "dash-item");
+  row.append(el("span", "bead " + (i.closed_at ? (i.category === "toil" ? "toil" : "done") : "active")));
+  const txt = el("div", "bead-text");
+  const top = el("div", "name", i.title);
+  txt.append(top);
+  const meta = [];
+  if (showArea && i.area) meta.push(i.area);
+  meta.push(i.closed_at ? `done ${shortDate(i.closed_at)}` : `open since ${shortDate(i.created_at)}`);
+  meta.push(`${i.closed_at ? "took" : "for"} ${i.took}`);
+  txt.append(el("div", "time", meta.join(" · ")));
+  if (i.resolution) txt.append(el("div", "res", i.resolution));
+  row.append(txt);
+  row.title = "Show this thread on the threads board";
+  row.addEventListener("click", () => {
+    state.selected = { thread: i.thread_id, bead: null };
+    if (i.closed_at && !state.includeClosed) {
+      state.includeClosed = true;
+      $("show-closed").checked = true;
+      localStorage.setItem("gc.showClosed", "1");
+    }
+    setTab("threads");
+  });
+  return row;
+}
+
+function renderDashboard() {
+  const d = state.dash;
+  if (!d) return;
+  const t = d.totals;
+  $("dash-title").textContent = `What you improved, ${periodText(d.days)}`;
+  $("dash-note").textContent =
+    `Threads finished as done in ${periodText(d.days)}. Improvement is a lasting change to a system, toil is routine upkeep. Claude sets both, with the area each thread touched.`;
+  $("basis").textContent = "Times: " + d.time_basis;
+  const copyBox = $("dash-copy");
+  copyBox.replaceChildren();
+  if (t.done || t.in_progress) copyBox.append(copyButton(() => dashText(d), "report", "Copy report"));
+
+  // Tiles.
+  const tiles = $("dash-tiles");
+  tiles.replaceChildren();
+  tiles.append(tile(t.improvements, t.improvements === 1 ? "improvement" : "improvements", "imp"));
+  tiles.append(tile(t.toil, "toil", "toil"));
+  const share = tile(t.improvement_share == null ? "–" : `${t.improvement_share}%`, "of finished work was improvement");
+  if (t.improvements + t.toil) share.append(splitBar(t.improvements, t.toil, 0, t.improvements + t.toil));
+  tiles.append(share);
+  tiles.append(tile(t.areas_improved, t.areas_improved === 1 ? "area improved" : "areas improved"));
+  tiles.append(tile(t.in_progress, "improvements on the way", "prog"));
+
+  const hint = $("dash-hint");
+  const extras = [];
+  if (t.uncategorized) extras.push(`${t.uncategorized} finished thread${t.uncategorized === 1 ? " has" : "s have"} no category yet. Ask Claude to categorize them, for example "categorize my Green Chains threads".`);
+  if (t.dropped) extras.push(`${t.dropped} dropped, not counted.`);
+  hint.hidden = !extras.length;
+  hint.textContent = extras.join(" ");
+
+  // Weeks: a short strand of beads per week, stacked from the bottom.
+  const weeks = $("dash-weeks");
+  weeks.replaceChildren();
+  $("dash-weeks-box").hidden = !(d.weeks || []).length;
+  const maxWeek = Math.max(1, ...(d.weeks || []).map((w) => w.improvements + w.toil + w.uncategorized));
+  for (const w of d.weeks || []) {
+    const col = el("div", "week");
+    const stack = el("div", "week-stack");
+    stack.style.setProperty("--rows", String(Math.min(maxWeek, 14)));
+    const add = (n, cls) => { for (let k = 0; k < n; k++) stack.append(el("span", "mini " + cls)); };
+    add(w.uncategorized, "unc");
+    add(w.toil, "toil");
+    add(w.improvements, "imp");
+    col.append(stack, el("div", "week-label", shortDate(w.start)));
+    col.title = `Week of ${shortDate(w.start)}: ${w.improvements} improvements, ${w.toil} toil${w.uncategorized ? `, ${w.uncategorized} not categorized` : ""}`;
+    weeks.append(col);
+  }
+
+  // Areas.
+  const areas = $("dash-areas");
+  areas.replaceChildren();
+  if (!(d.areas || []).length) areas.append(el("div", "empty-state", "Nothing finished in this period yet."));
+  const maxArea = Math.max(1, ...(d.areas || []).map((a) => a.improvements + a.toil + a.uncategorized));
+  for (const a of d.areas || []) {
+    const box = el("div", "area" + (state.openArea === a.area ? " open" : ""));
+    const head = el("button", "area-head");
+    head.append(el("span", "caret", state.openArea === a.area ? "▾" : "▸"));
+    head.append(el("span", "area-name" + (a.area === "no area" ? " muted" : ""), a.area));
+    const barWrap = el("div", "area-bar");
+    barWrap.append(splitBar(a.improvements, a.toil, a.uncategorized, maxArea));
+    head.append(barWrap);
+    const nums = el("span", "area-nums");
+    nums.append(el("b", "imp-text", String(a.improvements)), document.createTextNode(` / ${a.toil}`));
+    if (a.in_progress) nums.append(el("span", "badge prog", `+${a.in_progress} on the way`));
+    head.append(nums);
+    head.title = `${a.improvements} improvements, ${a.toil} toil${a.uncategorized ? `, ${a.uncategorized} not categorized` : ""}`;
+    head.addEventListener("click", () => { state.openArea = state.openArea === a.area ? null : a.area; renderDashboard(); });
+    box.append(head);
+    if (state.openArea === a.area) {
+      const inner = el("div", "area-body");
+      for (const p of a.parts || []) {
+        const r = el("div", "part");
+        r.append(el("span", "part-name", p.area.split("/").slice(1).join("/")), el("span", "muted", `${p.improvements} improvement${p.improvements === 1 ? "" : "s"}, ${p.toil} toil`));
+        inner.append(r);
+      }
+      const mine = (i) => (i.area || "no area").split("/")[0] === a.area;
+      const list = [...(d.improvements || []).filter(mine), ...(d.in_progress || []).filter(mine), ...(d.toil || []).filter(mine), ...(d.uncategorized || []).filter(mine)];
+      for (const i of list) inner.append(dashItem(i, true));
+      box.append(inner);
+    }
+    areas.append(box);
+  }
+
+  const imps = $("dash-improvements");
+  imps.replaceChildren();
+  if (!(d.improvements || []).length) imps.append(el("div", "muted", "No improvement finished in this period."));
+  for (const i of d.improvements || []) imps.append(dashItem(i, true));
+  const prog = $("dash-progress");
+  prog.replaceChildren();
+  $("dash-progress-h").hidden = !(d.in_progress || []).length;
+  for (const i of d.in_progress || []) prog.append(dashItem(i, true));
 }
 
 // Jump to a bead on the board, turning on closed threads when it needs them.
@@ -462,6 +649,14 @@ function drawStrand(t, overLimit) {
   card.append(titleRow);
   const meta = el("div", "meta");
   if (t.thread_type) meta.append(el("span", "badge " + t.thread_type, t.thread_type));
+  if (t.category) meta.append(el("span", "badge cat-" + t.category, t.category));
+  if (t.area) meta.append(el("span", "badge area", t.area));
+  if (t.slack_url) {
+    const sl = el("span", "badge slack-link", "Slack");
+    sl.title = "Open the Slack thread";
+    sl.addEventListener("click", (e) => { e.stopPropagation(); openUrl(t.slack_url); });
+    meta.append(sl);
+  }
   if (t.status !== "open") meta.append(el("span", "badge " + t.status, t.status));
   meta.append(el("span", "badge", t.source));
   if (t.status === "open" && t.waited) {
@@ -581,6 +776,8 @@ function renderDetail() {
     sum.append(copyButton(() => threadSummary(t), "summary", "Copy summary"));
     body.append(sum);
     row("Type", t.thread_type);
+    row("Category", t.category || (t.status === "done" ? "not categorized" : null));
+    row("Area", t.area);
     row("Source", t.source);
     row("Status", t.status);
     row("Open for", t.status === "open" ? `${t.age} working, ${t.age_wall} wall` : null);
@@ -594,6 +791,15 @@ function renderDetail() {
     const cur = currentBead(t);
     row("Current bead", cur ? cur.title : null);
     body.append(dl);
+    if (t.slack_url) {
+      body.append(el("h4", null, "Slack thread"));
+      const sb = el("button", "ref");
+      sb.append(el("span", "kind", "slack"), document.createTextNode(t.slack_url));
+      sb.addEventListener("click", () => openUrl(t.slack_url));
+      const sr = el("div", "ref-row");
+      sr.append(sb, copyButton(() => t.slack_url, "Slack link"));
+      body.append(sr);
+    }
     if (t.description) body.append(el("h4", null, "Description"), copyBlock(t.description, "description"));
     if (t.status !== "open") {
       const res = el("div", "resolution-head");
@@ -771,6 +977,7 @@ function start() {
   });
   $("tab-threads").addEventListener("click", () => setTab("threads"));
   $("tab-people").addEventListener("click", () => setTab("people"));
+  $("tab-dashboard").addEventListener("click", () => setTab("dashboard"));
   const period = $("period");
   period.value = state.period;
   period.addEventListener("change", () => {
@@ -836,6 +1043,40 @@ function demoStats(days) {
   });
 }
 
+function demoDashboard(days) {
+  const iso = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+  const monday = (h) => { const d = new Date(Date.now() - h * 3600e3); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+  const it = (id, title, category, area, h, res) => ({ thread_id: id, title, category, area, created_at: iso(h + 30), closed_at: h == null ? undefined : iso(h), resolution: res, took: "6h", took_hours: 6 });
+  const improvements = [
+    it(21, "Argo CD sync waves for platform apps", "improvement", "kubernetes/argocd", 20, "Rollouts no longer race on CRDs"),
+    it(22, "HPA on ingress controllers", "improvement", "kubernetes/ingress", 120, "Ingress scales on load"),
+    it(23, "Wiz policy for public buckets", "improvement", "security", 200, "New buckets checked in CI"),
+    it(24, "Terragrunt module for RDS", "improvement", "terraform", 300),
+  ];
+  const toil = [it(25, "Grant Grafana access", "toil", "observability", 50), it(26, "Bump ingress chart", "toil", "kubernetes/ingress", 70), it(27, "Rotate RDS certs", "toil", "aws/rds", 400)];
+  return Promise.resolve({
+    time_basis: "working hours only (sample)", days,
+    totals: { done: 8, improvements: 4, toil: 3, uncategorized: 1, dropped: 1, improvement_share: 57, areas_improved: 4, in_progress: 1 },
+    areas: [
+      { area: "kubernetes", improvements: 2, toil: 1, uncategorized: 0, in_progress: 1, parts: [{ area: "kubernetes/ingress", improvements: 1, toil: 1, uncategorized: 0 }, { area: "kubernetes/argocd", improvements: 1, toil: 0, uncategorized: 0 }] },
+      { area: "security", improvements: 1, toil: 0, uncategorized: 0, in_progress: 0 },
+      { area: "terraform", improvements: 1, toil: 0, uncategorized: 0, in_progress: 0 },
+      { area: "aws", improvements: 0, toil: 1, uncategorized: 0, in_progress: 0, parts: [{ area: "aws/rds", improvements: 0, toil: 1, uncategorized: 0 }] },
+      { area: "observability", improvements: 0, toil: 1, uncategorized: 0, in_progress: 0 },
+      { area: "no area", improvements: 0, toil: 0, uncategorized: 1, in_progress: 0 },
+    ],
+    weeks: [
+      { start: monday(400), improvements: 0, toil: 1, uncategorized: 0 },
+      { start: monday(300), improvements: 1, toil: 0, uncategorized: 1 },
+      { start: monday(170), improvements: 2, toil: 0, uncategorized: 0 },
+      { start: monday(40), improvements: 1, toil: 2, uncategorized: 0 },
+    ],
+    improvements, toil,
+    uncategorized: [it(28, "Old ticket", null, null, 310)],
+    in_progress: [it(29, "Karpenter for GPU nodes", "improvement", "kubernetes/karpenter", null)],
+  });
+}
+
 function demoBoard(includeClosed) {
   const iso = (h) => new Date(Date.now() - h * 3600e3).toISOString();
   const bead = (id, pos, title, status, hStart, hEnd, extra) => ({
@@ -858,12 +1099,12 @@ function demoBoard(includeClosed) {
         refs: [{ id: 1, kind: "pr", url: "https://example.com/pr/42", label: "PR 42", summary: "Bumps the EKS cluster from 1.30 to 1.31" }],
         notes: "Pinged in Slack twice, ticket https://example.com/browse/OPS-42",
       }),
-    ], { waited: "8h", waited_wall: "20h", waiting_on: ["marta"], due_at: new Date(Date.now() + 5 * 3600e3).toISOString(),
+    ], { category: "toil", area: "kubernetes/eks", slack_url: "https://example.slack.com/archives/C1/p1", waited: "8h", waited_wall: "20h", waiting_on: ["marta"], due_at: new Date(Date.now() + 5 * 3600e3).toISOString(),
          suggested_next_stages: [{ position: 4, key: "apply", name: "Apply to prod" }] }),
     th(2, "Wiz: public S3 bucket", "security", "wiz", [
       bead(4, 1, "Triage", "done", 30, 28),
       bead(5, 2, "Fix bucket policy", "active", 28, null),
-    ], { waited: "11h", waited_wall: "28h" }),
+    ], { category: "improvement", area: "security", waited: "11h", waited_wall: "28h" }),
     th(3, "Grafana access for data team", "ask", "slack", [
       bead(6, 1, "Ask CISO", "waiting", 5, null, { people: [{ name: "ciso", role: "waiting_on" }] }),
     ], { waited: "2h", waited_wall: "5h", waiting_on: ["ciso"] }),
