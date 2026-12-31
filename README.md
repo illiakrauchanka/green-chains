@@ -85,7 +85,7 @@ claude mcp add --scope user green-chains -- green-chains-mcp
 
 ### Database
 
-The database lives at `~/.green-chains/green-chains.db` and is created on first start, with the migrations from `migrations/` applied in order. To keep it elsewhere, set the `db_path` option, set `GREEN_CHAINS_DB`, or pass `--db` when you run the server yourself. `green-chains-mcp --print-db` shows which file will be used. The file is plain SQLite, so `sqlite3 ~/.green-chains/green-chains.db 'SELECT * FROM thread_heads'` works too.
+The database lives at `~/.green-chains/green-chains.db`  and is created on first start, with the migrations from `migrations/` applied in order. To keep it elsewhere, set the `db_path` option, set `GREEN_CHAINS_DB`, or pass `--db` when you run the server yourself. `green-chains-mcp --print-db` shows which file will be used.
 
 ### Tools
 
