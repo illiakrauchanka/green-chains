@@ -171,6 +171,7 @@ Opening `app/ui/index.html` straight in a browser shows sample data, which is ha
 
 Green Chains keeps everything in one SQLite database. A thread is a task, its beads are the stages in order, and a branch is a new thread that grows out of a bead.
 
+
 ```mermaid
 erDiagram
     THREAD_TYPES ||--o{ STAGE_TEMPLATES : "defines"
