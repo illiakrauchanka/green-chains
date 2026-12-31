@@ -113,10 +113,6 @@ The database lives at `~/.green-chains/green-chains.db`  and is created on first
 | `delete_thread` | Deletes a thread, for example a duplicate. Needs the exact title as a check, and Claude asks you first. |
 | `people_wait_stats` | Who your beads waited on: per person the number of waits, total, average and longest wait in working time, and open waits now. Optional `days`. |
 
-### Short texts
-
-Resolutions, PR summaries and notes are meant to be read at a glance, so they are one line, like a thesis. The server refuses a resolution or summary over 120 characters and a note over 200, and asks for a shorter one.
-
 ### Working hours
 
 Waits and durations count working time only, like an SLA in Jira: by default Monday to Friday, 09:00 to 18:00, in `America/Argentina/Buenos_Aires`. A bead that waits from Friday 17:00 to Monday 10:00 has waited 2 hours, not 65. Every answer also carries the wall clock time (`waited_wall`, `duration_wall`, `age_wall`). To change the schedule, tell Claude, for example "I work 10 to 19 now", and it calls `set_work_schedule`. Details are in [docs/data-model.md](docs/data-model.md#working-hours).
