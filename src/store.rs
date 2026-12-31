@@ -21,6 +21,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0003_open_thread_limit",
         include_str!("../migrations/0003_open_thread_limit.sql"),
     ),
+    (
+        "0004_incident_type",
+        include_str!("../migrations/0004_incident_type.sql"),
+    ),
 ];
 
 /// The message the open thread limit triggers raise.

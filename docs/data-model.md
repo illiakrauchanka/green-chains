@@ -2,7 +2,7 @@
 
 This is the first version of the Green Chains data model. It lives in SQLite and is written so that a small Rust server (sqlx or rusqlite) can own the database later, with an MCP server and a browser UI on top.
 
-The schema is in [`migrations/0001_init.sql`](../migrations/0001_init.sql). Starter task types are in [`migrations/0002_seed_thread_types.sql`](../migrations/0002_seed_thread_types.sql), and the open thread limit is in [`migrations/0003_open_thread_limit.sql`](../migrations/0003_open_thread_limit.sql).
+The schema is in [`migrations/0001_init.sql`](../migrations/0001_init.sql). Starter task types are in [`migrations/0002_seed_thread_types.sql`](../migrations/0002_seed_thread_types.sql), the open thread limit is in [`migrations/0003_open_thread_limit.sql`](../migrations/0003_open_thread_limit.sql), and the incident type is in [`migrations/0004_incident_type.sql`](../migrations/0004_incident_type.sql).
 
 ## Vocabulary
 
@@ -24,7 +24,7 @@ Different kinds of task go through different stages. A thread type names a kind 
 | `stage_templates.position` | Order of the stage inside the type, starting at 1 |
 | `stage_templates.key` | Stable stage name, for example `mgmt_approval` |
 
-Templates are suggestions, not rules. A thread can have no type at all, and a bead can be a stage that no template lists. The seed migration adds three types to start with: `change`, `security` and `ask`.
+Templates are suggestions, not rules. A thread can have no type at all, and a bead can be a stage that no template lists. The seed migration adds three types to start with: `change`, `security` and `ask`. [`migrations/0004_incident_type.sql`](../migrations/0004_incident_type.sql) adds `incident`, with the stages triage, find the cause, mitigate, permanent fix and postmortem.
 
 ### threads
 

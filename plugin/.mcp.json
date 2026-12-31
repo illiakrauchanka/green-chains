@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "green-chains": {
+      "command": "sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/green-chains.sh"],
+      "env": {
+        "GREEN_CHAINS_PLUGIN_DB": "${user_config.db_path}"
+      }
+    }
+  }
+}

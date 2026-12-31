@@ -1,0 +1,38 @@
+{
+  "name": "green-chains",
+  "displayName": "Green Chains",
+  "version": "0.2.0",
+  "description": "Claude opens a thread for each task or incident and records its stages as beads, with hooks that notice commits, pushes, PRs, MRs and applies",
+  "author": {
+    "name": "illiakrauchanka",
+    "url": "https://github.com/illiakrauchanka"
+  },
+  "homepage": "https://github.com/illiakrauchanka/green-chains",
+  "repository": "https://github.com/illiakrauchanka/green-chains",
+  "license": "MIT",
+  "keywords": [
+    "tasks",
+    "approvals",
+    "devops",
+    "incidents",
+    "mcp",
+    "hooks"
+  ],
+  "network": {
+    "hosts": []
+  },
+  "userConfig": {
+    "db_path": {
+      "type": "string",
+      "title": "Database file",
+      "description": "Path of the Green Chains SQLite file. Leave empty for ~/.green-chains/green-chains.db, or for GREEN_CHAINS_DB when that is set",
+      "default": ""
+    },
+    "turn_end_reminder": {
+      "type": "boolean",
+      "title": "Remind Claude at the end of a turn",
+      "description": "When a turn ran a commit, push, PR, MR or apply and wrote no bead, Claude gets one reminder before it stops. Off means those items are listed at the start of the next session instead",
+      "default": true
+    }
+  }
+}

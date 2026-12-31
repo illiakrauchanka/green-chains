@@ -23,45 +23,76 @@ Claude pushes beads automatically as work moves forward and keeps reviewing open
 
 ## Planned
 
-* Claude Code hooks that push beads automatically after a commit, a push, a new MR or the end of a session
 * A local server written in Rust with a browser UI
 * macOS system notifications that remind you about unclosed chains and open the thread on click
 
 ## Status
 
-The SQLite data model and the MCP server for Claude Code work. Hooks, the browser UI and notifications come next.
+The SQLite data model, the MCP server and the Claude Code plugin with hooks work. The browser UI and notifications come next.
 
-## Use with Claude Code
+## Install in Claude Code
 
-Green Chains ships a local MCP server, `green-chains-mcp`, that talks to Claude Code over stdio. It needs Rust 1.89 or newer and brings its own SQLite, so nothing else has to be installed.
-
-Install the binary:
+Green Chains has two parts: the `green-chains-mcp` binary, written in Rust, and a Claude Code plugin that registers it as an MCP server, adds hooks and teaches Claude when to write beads. The binary needs Rust 1.89 or newer and brings its own SQLite.
 
 ```sh
-cargo install --git https://github.com/illiakrauchanka/green-chains
+cargo install --force --git https://github.com/illiakrauchanka/green-chains
+claude plugin marketplace add illiakrauchanka/green-chains
+claude plugin install green-chains@green-chains
 ```
 
-Register it with Claude Code for all your projects:
+Inside Claude Code the last two lines can be one command: `/plugin install green-chains --marketplace illiakrauchanka/green-chains`. Start a new session, or run `/reload-plugins`, and `/mcp` shows `plugin:green-chains:green-chains` as connected.
+
+If you registered the server by hand before (`claude mcp add ... green-chains`), remove that entry so the tools are not listed twice:
+
+```sh
+claude mcp remove --scope user green-chains
+```
+
+To update later, install the binary again with the same `cargo install` line, then run `claude plugin marketplace update green-chains` and `claude plugin update green-chains@green-chains`.
+
+The plugin finds the binary on `PATH` and also in `~/.cargo/bin`, `$CARGO_HOME/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, because Claude Code started from the Dock, Spotlight or an IDE on macOS does not read your shell profile. To use a binary somewhere else, set `GREEN_CHAINS_MCP_BIN` to its full path.
+
+### What the plugin does
+
+| Part | What it does |
+| --- | --- |
+| MCP server | The ten tools listed below, as `mcp__plugin_green-chains_green-chains__*` |
+| Session start hook | Tells Claude which threads are open, where each one stopped and who it waits on, and lists commits or PRs from earlier sessions that never made it onto a thread |
+| Prompt hook | When a prompt contains a PR, MR, Slack, Jira, Wiz, CVE or issue link, tells Claude whether a thread already has it |
+| Bash hook | After `git commit`, `git push`, `gh pr create` or `merge`, `glab mr create` or `merge`, `terraform`, `tofu` or `terragrunt` `apply` or `destroy`, `helm upgrade` or `install` and `kubectl apply`, tells Claude what ran, in which repo and branch, with the PR or MR link, and which thread already carries that link |
+| Turn end hook | When a turn ran such a command and wrote no bead, reminds Claude once before it stops |
+| Session end hook | Keeps anything still unrecorded for the start of the next session |
+| `green-chains` skill | When to open a thread, how to move it on with one open bead at a time, and how to write incident findings (metrics, logs, recent deploys, Terraform or Terragrunt changes) into bead notes |
+| `/green-chains:review` | Walks through the open threads, longest waiting first, with a suggested next step for each |
+
+The hooks never write beads themselves, because choosing the thread a push belongs to needs judgment. They give Claude the facts and Claude calls the tools. They run locally, make no network calls, finish in a few milliseconds and fail open: if the binary is missing or the database is broken, they print nothing and the session goes on. Their small state files live next to the database in `~/.green-chains/hooks/`.
+
+### Options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `db_path` | empty | Database file. Empty means `GREEN_CHAINS_DB` when set, otherwise `~/.green-chains/green-chains.db` |
+| `turn_end_reminder` | `true` | With `false`, Claude gets no reminder at the end of a turn, and unrecorded work shows up at the start of the next session instead |
+
+Set them with `/plugin configure green-chains@green-chains` inside Claude Code, or with `--config db_path=...` on `claude plugin install`.
+
+### Without the plugin
+
+The MCP server also works on its own, without hooks or the skill:
 
 ```sh
 claude mcp add --scope user green-chains -- green-chains-mcp
 ```
 
-Check that it is connected with `claude mcp list`, or with `/mcp` inside Claude Code. Then ask Claude things like "open a thread for the Wiz finding on the public bucket", "the PR got approved, move it on" or "what is waiting on someone right now".
+### Database
 
-The database lives at `~/.green-chains/green-chains.db` and is created on first start, with the migrations from `migrations/` applied in order. To keep it elsewhere, set `GREEN_CHAINS_DB` or pass `--db`:
-
-```sh
-claude mcp add --scope user --env GREEN_CHAINS_DB=$HOME/work/chains.db green-chains -- green-chains-mcp
-```
-
-`green-chains-mcp --print-db` shows which file will be used. The file is plain SQLite, so `sqlite3 ~/.green-chains/green-chains.db 'SELECT * FROM thread_heads'` works too.
+The database lives at `~/.green-chains/green-chains.db` and is created on first start, with the migrations from `migrations/` applied in order. To keep it elsewhere, set the `db_path` option, set `GREEN_CHAINS_DB`, or pass `--db` when you run the server yourself. `green-chains-mcp --print-db` shows which file will be used. The file is plain SQLite, so `sqlite3 ~/.green-chains/green-chains.db 'SELECT * FROM thread_heads'` works too.
 
 ### Tools
 
 | Tool | What it does |
 | --- | --- |
-| `open_thread` | Opens a task with a title, an optional type (`change`, `security`, `ask`), a source and refs such as a ticket, a Slack thread or a Wiz finding. A typed thread starts at the first stage of its type. |
+| `open_thread` | Opens a task with a title, an optional type (`change`, `security`, `ask`, `incident`), a source and refs such as a ticket, a Slack thread or a Wiz finding. A typed thread starts at the first stage of its type. |
 | `add_bead` | Adds the next stage. By default it closes the current bead as done first, so the thread moves forward in one step. |
 | `update_bead` | Marks the current bead as waiting on someone, or active again, and adds notes, people and refs. |
 | `close_bead` | Closes the current bead as done or skipped, with an end time and a note. |
@@ -79,7 +110,12 @@ When all seven slots are taken, `open_thread` fails with a message that lists th
 ```sh
 cargo test
 cargo run -- --db /tmp/green-chains.db
+echo '{"source":"startup"}' | cargo run -q -- hook session-start --db /tmp/green-chains.db
+claude --plugin-dir ./plugin
+claude plugin validate ./plugin
 ```
+
+The hook code is in `src/hook.rs`, the plugin in `plugin/`, and the marketplace file in `.claude-plugin/marketplace.json`.
 
 ## Data model
 
@@ -101,7 +137,7 @@ erDiagram
 
     THREAD_TYPES {
         int id PK
-        text key UK "change, security, ask"
+        text key UK "change, security, ask, incident"
         text name
     }
     STAGE_TEMPLATES {

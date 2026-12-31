@@ -1,0 +1,17 @@
+{
+  "name": "green-chains",
+  "owner": {
+    "name": "illiakrauchanka",
+    "url": "https://github.com/illiakrauchanka"
+  },
+  "description": "Green Chains: a local tracker of work tasks that stall while they wait on other people",
+  "plugins": [
+    {
+      "name": "green-chains",
+      "source": "./plugin",
+      "description": "Claude opens a thread for each task or incident and records its stages as beads, with hooks that notice commits, pushes, PRs, MRs and applies",
+      "category": "productivity",
+      "tags": ["tasks", "devops", "mcp", "hooks"]
+    }
+  ]
+}

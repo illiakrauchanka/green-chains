@@ -89,7 +89,7 @@ pub struct BeadArg {
 pub struct OpenThreadArgs {
     /// Short name of the task, for example "Bump EKS to 1.31".
     pub title: String,
-    /// Thread type key: change, security or ask (see list_thread_types). Optional.
+    /// Thread type key: change, security, ask or incident (see list_thread_types). Optional.
     #[serde(default, rename = "type")]
     pub thread_type: Option<String>,
     /// Where the task came from: slack, ticket, ciso, wiz, cve, self or other.
