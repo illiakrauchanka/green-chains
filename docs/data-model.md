@@ -2,7 +2,7 @@
 
 This is the first version of the Green Chains data model. It lives in SQLite and is written so that a small Rust server (sqlx or rusqlite) can own the database later, with an MCP server and a browser UI on top.
 
-The schema is in [`migrations/0001_init.sql`](../migrations/0001_init.sql). Starter task types are in [`migrations/0002_seed_thread_types.sql`](../migrations/0002_seed_thread_types.sql), the open thread limit is in [`migrations/0003_open_thread_limit.sql`](../migrations/0003_open_thread_limit.sql), and the incident type is in [`migrations/0004_incident_type.sql`](../migrations/0004_incident_type.sql).
+The schema is in [`migrations/0001_init.sql`](../migrations/0001_init.sql). Starter task types are in [`migrations/0002_seed_thread_types.sql`](../migrations/0002_seed_thread_types.sql), the open thread limit is in [`migrations/0003_open_thread_limit.sql`](../migrations/0003_open_thread_limit.sql), the incident type is in [`migrations/0004_incident_type.sql`](../migrations/0004_incident_type.sql), and the work schedule is in [`migrations/0005_work_schedule.sql`](../migrations/0005_work_schedule.sql).
 
 ## Vocabulary
 
@@ -109,6 +109,23 @@ Closing a thread and opening its replacement in one transaction works, because t
 
 To change the limit, update the row, for example `UPDATE settings SET value = '10' WHERE key = 'max_open_threads'`. Deleting the row turns the limit off. Lowering the limit below the current number of open threads keeps those threads and only blocks new ones until enough are closed.
 
+## Working hours
+
+Time on a bead counts only inside a work schedule, the way an SLA in Jira does. A bead that waits from Friday 17:00 to Monday 10:00 has waited two working hours, not 65 hours, because the night, the weekend and the time before the working day drop out.
+
+The schedule lives in the `settings` table, seeded by [`migrations/0005_work_schedule.sql`](../migrations/0005_work_schedule.sql):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `work_schedule_enabled` | `1` | `0` turns working hours off, and every duration is wall clock time |
+| `work_time_zone` | `America/Argentina/Buenos_Aires` | IANA time zone the working day is read in |
+| `work_days` | `mon,tue,wed,thu,fri` | Working days |
+| `work_start`, `work_end` | `09:00`, `18:00` | Start and end of the working day, local time. A day that ends after midnight is not supported |
+
+Timestamps stay as they are, in UTC; only the reported durations change. The server reports both: `waited`, `duration` and `age` in working time, and `waited_wall`, `duration_wall` and `age_wall` in wall clock time, plus `time_basis`, a line that says how the times were counted. Working time reads in hours (`27h 30m`), because a "day" of working time would be ambiguous. Open threads are sorted by working time waited.
+
+Change the schedule with the `set_work_schedule` tool, for example to `10:00` to `19:00`, or by hand with `UPDATE settings SET value = '10:00' WHERE key = 'work_start'`. A broken value in the table falls back to the default schedule rather than failing every read. Holidays and days off are not in the schedule yet.
+
 ## The thread_heads view
 
 `thread_heads` lists every open thread with its head bead and `hours_open`, the time since that bead started. This is what the UI shows first and what stale bead reminders read. An open thread with no open bead shows up with empty bead columns, which usually means its next bead still needs to be created.
@@ -137,5 +154,6 @@ These are left for later, once the server exists and real use shows what is need
 
 * An event log of every state change, for a full audit trail.
 * Reminder settings per bead, such as a due time or a snooze.
+* Holidays and days off in the work schedule.
 * Tags or projects for grouping threads.
 * Full text search over titles and notes (SQLite FTS5).

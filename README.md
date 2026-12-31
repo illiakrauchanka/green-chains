@@ -56,7 +56,7 @@ The plugin finds the binary on `PATH` and also in `~/.cargo/bin`, `$CARGO_HOME/b
 
 | Part | What it does |
 | --- | --- |
-| MCP server | The ten tools listed below, as `mcp__plugin_green-chains_green-chains__*` |
+| MCP server | The twelve tools listed below, as `mcp__plugin_green-chains_green-chains__*` |
 | Session start hook | Tells Claude which threads are open, where each one stopped and who it waits on, and lists commits or PRs from earlier sessions that never made it onto a thread |
 | Prompt hook | When a prompt contains a PR, MR, Slack, Jira, Wiz, CVE or issue link, tells Claude whether a thread already has it |
 | Bash hook | After `git commit`, `git push`, `gh pr create` or `merge`, `glab mr create` or `merge`, `terraform`, `tofu` or `terragrunt` `apply` or `destroy`, `helm upgrade` or `install` and `kubectl apply`, tells Claude what ran, in which repo and branch, with the PR or MR link, and which thread already carries that link |
@@ -102,6 +102,12 @@ The database lives at `~/.green-chains/green-chains.db` and is created on first 
 | `show_thread` | One thread with every bead, durations, people, refs, its parent and its branches. |
 | `find_thread_by_ref` | Finds a thread that already carries a link, so the same ask is not tracked twice. |
 | `list_thread_types` | The thread types and the stages each one usually has. |
+| `get_work_schedule` | The working hours that durations are counted in. |
+| `set_work_schedule` | Changes the time zone, working days, start or end of the working day, or turns working hours off. |
+
+### Working hours
+
+Waits and durations count working time only, like an SLA in Jira: by default Monday to Friday, 09:00 to 18:00, in `America/Argentina/Buenos_Aires`. A bead that waits from Friday 17:00 to Monday 10:00 has waited 2 hours, not 65. Every answer also carries the wall clock time (`waited_wall`, `duration_wall`, `age_wall`). To change the schedule, tell Claude, for example "I work 10 to 19 now", and it calls `set_work_schedule`. Details are in [docs/data-model.md](docs/data-model.md#working-hours).
 
 When all seven slots are taken, `open_thread` fails with a message that lists the open threads, longest waiting first, so Claude can ask which one to finish or drop.
 
@@ -194,8 +200,8 @@ erDiagram
         text kind PK "blocks, related, duplicates"
     }
     SETTINGS {
-        text key PK "max_open_threads"
-        text value "7"
+        text key PK "max_open_threads, work_start, work_end, work_days, work_time_zone"
+        text value "7, 09:00, 18:00, mon to fri, America/Argentina/Buenos_Aires"
     }
 ```
 

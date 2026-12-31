@@ -444,7 +444,7 @@ fn open_summary(store: &Store) -> Option<(String, i64)> {
     if open.threads.is_empty() {
         return Some((s, 0));
     }
-    s.push(':');
+    s.push_str(&format!(" (times count {}):", open.time_basis));
     for t in &open.threads {
         s.push_str(&format!("\n- #{} \"{}\"", t.thread_id, t.thread_title));
         if let Some(k) = &t.thread_type {

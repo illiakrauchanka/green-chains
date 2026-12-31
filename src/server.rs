@@ -11,7 +11,9 @@ use rmcp::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::store::{self, BeadUpdate, NewBead, NewThread, PersonInput, RefInput, Store};
+use crate::store::{
+    self, BeadUpdate, NewBead, NewThread, PersonInput, RefInput, ScheduleUpdate, Store,
+};
 
 const INSTRUCTIONS: &str = "\
 Green Chains tracks work tasks that stall while they wait on other people. \
@@ -25,6 +27,10 @@ call find_thread_by_ref with its link first, then open_thread with the link as a
 add_bead, which closes the current bead as done and starts the next one.
 * The task is blocked on someone: update_bead with status waiting and waiting_on.
 * The task is finished or no longer needed: finish_thread with done or dropped.
+
+Durations (waited, duration, age) count working hours only, from the work \
+schedule (get_work_schedule, set_work_schedule); the *_wall fields are wall \
+clock time. Call them working time when you report them.
 
 At most a few threads can be open at once (see list_open_threads). When the \
 limit is hit, show the user the open threads and ask which one to finish or drop. \
@@ -181,6 +187,25 @@ pub struct ThreadIdArgs {
 pub struct FindByRefArgs {
     /// The exact link, for example a Slack thread or Wiz finding URL.
     pub url: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetScheduleArgs {
+    /// false counts plain wall clock time everywhere; true counts working hours.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// IANA time zone, for example America/Argentina/Buenos_Aires or Europe/Minsk.
+    #[serde(default)]
+    pub time_zone: Option<String>,
+    /// Working days, for example "mon-fri" or "mon,tue,wed,thu".
+    #[serde(default)]
+    pub days: Option<String>,
+    /// Start of the working day, 24 hour HH:MM, for example "09:00".
+    #[serde(default)]
+    pub start: Option<String>,
+    /// End of the working day, 24 hour HH:MM, for example "18:00".
+    #[serde(default)]
+    pub end: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -370,6 +395,33 @@ impl GreenChains {
         Parameters(a): Parameters<FindByRefArgs>,
     ) -> Result<String, String> {
         self.with_store(|s| s.find_by_ref(&a.url))
+    }
+
+    #[tool(
+        description = "Show the work schedule: time zone, working days and hours. Durations \
+        such as waited, duration and age count only time inside it; the *_wall fields give \
+        plain wall clock time."
+    )]
+    async fn get_work_schedule(&self) -> Result<String, String> {
+        self.with_store(|s| s.work_schedule())
+    }
+
+    #[tool(
+        description = "Change the work schedule. Only the fields given change. Use when the \
+        user says when they work, for example \"I work 10 to 19\" or a new time zone."
+    )]
+    async fn set_work_schedule(
+        &self,
+        Parameters(a): Parameters<SetScheduleArgs>,
+    ) -> Result<String, String> {
+        let update = ScheduleUpdate {
+            enabled: a.enabled,
+            time_zone: a.time_zone,
+            days: a.days,
+            start: a.start,
+            end: a.end,
+        };
+        self.with_store(|s| s.set_work_schedule(update))
     }
 
     #[tool(description = "List thread types and the stages each type usually goes through.")]

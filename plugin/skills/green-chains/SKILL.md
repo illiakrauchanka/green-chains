@@ -66,6 +66,10 @@ The plugin's hooks add short notes to the conversation:
 
 Each note is a prompt to decide, not an order. If the work belongs to a thread, record it. If it starts a new task, open one. If it is unrelated (a scratch repo, a typo fix), no write is needed, and one line saying so is enough after a turn end reminder.
 
+## Working hours
+
+Waits and durations count working time only, from the work schedule (by default Monday to Friday, 09:00 to 18:00, Buenos Aires time). Nights and weekends drop out. Say "working time" when you report them; the `*_wall` fields have the wall clock time if the user asks. When the user says when they work ("I work 10 to 19", "I'm in Minsk this month"), update it with `set_work_schedule`.
+
 ## Reflecting on open threads
 
 When a session starts with open threads, or the user asks what is stuck, look at `list_open_threads`. The longest waiting thread comes first. Mention a thread that has waited more than a day on someone, and suggest a nudge or the next step. Use `show_thread` for the full history of one thread.

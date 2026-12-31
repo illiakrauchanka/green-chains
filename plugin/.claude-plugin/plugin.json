@@ -1,7 +1,7 @@
 {
   "name": "green-chains",
   "displayName": "Green Chains",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Claude opens a thread for each task or incident and records its stages as beads, with hooks that notice commits, pushes, PRs, MRs and applies",
   "author": {
     "name": "illiakrauchanka",

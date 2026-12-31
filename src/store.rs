@@ -9,6 +9,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 
+use crate::schedule::{self, Schedule, WorkSchedule, human_work_duration};
+
 /// Migrations in order. The database's `user_version` is the number of
 /// migrations already applied.
 const MIGRATIONS: &[(&str, &str)] = &[
@@ -24,6 +26,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0004_incident_type",
         include_str!("../migrations/0004_incident_type.sql"),
+    ),
+    (
+        "0005_work_schedule",
+        include_str!("../migrations/0005_work_schedule.sql"),
     ),
 ];
 
@@ -122,9 +128,13 @@ pub struct BeadOut {
     pub started_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
-    /// How long the bead took, or how long it has been open so far.
+    /// How long the bead took, or how long it has been open so far, in
+    /// working time (see the work schedule).
     pub duration: String,
     pub hours: f64,
+    /// The same span in wall clock time.
+    pub duration_wall: String,
+    pub hours_wall: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
     pub created_by: String,
@@ -158,8 +168,13 @@ pub struct ThreadOut {
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closed_at: Option<String>,
-    /// Total time from opening to closing, or to now while open.
+    /// Total time from opening to closing, or to now while open, in
+    /// working time.
     pub age: String,
+    /// The same span in wall clock time.
+    pub age_wall: String,
+    /// How durations are counted, for example "working hours only, mon tue ...".
+    pub time_basis: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_bead_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -189,9 +204,12 @@ pub struct HeadOut {
     pub bead_status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bead_started_at: Option<String>,
-    /// How long the current bead has waited, for example "2d 4h".
+    /// How long the current bead has waited, in working time, for example "13h 20m".
     pub waited: String,
     pub hours_open: f64,
+    /// The same wait in wall clock time, for example "2d 4h".
+    pub waited_wall: String,
+    pub hours_open_wall: f64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waiting_on: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -201,6 +219,8 @@ pub struct HeadOut {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct OpenThreads {
     pub open: i64,
+    /// How waits are counted, for example "working hours only, mon tue ...".
+    pub time_basis: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -290,6 +310,33 @@ fn hours_between(start: &str, end: Option<&str>) -> f64 {
     let end = end.and_then(parse_time).unwrap_or_else(Utc::now);
     let secs = (end - start).num_seconds().max(0);
     (secs as f64 / 3600.0 * 100.0).round() / 100.0
+}
+
+fn sched_hours(sched: &Schedule, start: &str, end: Option<&str>) -> f64 {
+    let Some(start) = parse_time(start) else {
+        return 0.0;
+    };
+    let end = end.and_then(parse_time).unwrap_or_else(Utc::now);
+    sched.work_hours(start, end)
+}
+
+/// Working time reads in hours; with the schedule off it reads like wall time.
+fn work_text(sched: &Schedule, hours: f64) -> String {
+    if sched.enabled {
+        human_work_duration(hours)
+    } else {
+        human_duration(hours)
+    }
+}
+
+/// Changes to the work schedule; None keeps the current value.
+#[derive(Debug, Clone, Default)]
+pub struct ScheduleUpdate {
+    pub enabled: Option<bool>,
+    pub time_zone: Option<String>,
+    pub days: Option<String>,
+    pub start: Option<String>,
+    pub end: Option<String>,
 }
 
 /// Short human duration: "45m", "3h 10m", "2d 4h".
@@ -408,6 +455,73 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+
+    fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// The work schedule. Missing rows fall back to the defaults; a broken
+    /// value falls back to the default schedule rather than failing reads.
+    pub fn schedule(&self) -> Result<Schedule> {
+        let get = |k: &str, d: &str| -> Result<String> {
+            Ok(self.setting(k)?.unwrap_or_else(|| d.to_string()))
+        };
+        let enabled = get("work_schedule_enabled", "1")?.trim() != "0";
+        let parsed = Schedule::parse(
+            enabled,
+            &get("work_time_zone", schedule::DEFAULT_TIME_ZONE)?,
+            &get("work_days", schedule::DEFAULT_DAYS)?,
+            &get("work_start", schedule::DEFAULT_START)?,
+            &get("work_end", schedule::DEFAULT_END)?,
+        );
+        Ok(parsed.unwrap_or_else(|_| {
+            let mut fallback = Schedule::default();
+            fallback.enabled = enabled;
+            fallback
+        }))
+    }
+
+    pub fn work_schedule(&self) -> Result<WorkSchedule> {
+        Ok(self.schedule()?.describe())
+    }
+
+    /// Change the work schedule. The new schedule is checked as a whole
+    /// before anything is saved.
+    pub fn set_work_schedule(&mut self, update: ScheduleUpdate) -> Result<WorkSchedule> {
+        let current = self.work_schedule()?;
+        let enabled = update.enabled.unwrap_or(current.enabled);
+        let time_zone = update.time_zone.unwrap_or(current.time_zone);
+        let start = update.start.unwrap_or(current.start);
+        let end = update.end.unwrap_or(current.end);
+        let days_in = update.days.unwrap_or_else(|| current.days.join(","));
+        let parsed = Schedule::parse(enabled, &time_zone, &days_in, &start, &end)?;
+        let shown = parsed.describe();
+        self.write(|tx| {
+            for (k, v) in [
+                (
+                    "work_schedule_enabled",
+                    if enabled { "1" } else { "0" }.to_string(),
+                ),
+                ("work_time_zone", shown.time_zone.clone()),
+                ("work_days", shown.days.join(",")),
+                ("work_start", shown.start.clone()),
+                ("work_end", shown.end.clone()),
+            ] {
+                tx.execute(
+                    "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    params![k, v],
+                )?;
+            }
+            Ok(())
+        })?;
+        Ok(shown)
     }
 
     fn limit_error(&self) -> anyhow::Error {
@@ -637,6 +751,7 @@ impl Store {
 
     /// Open threads with their head bead, longest waiting first.
     pub fn list_open(&self) -> Result<OpenThreads> {
+        let sched = self.schedule()?;
         let mut stmt = self.conn.prepare(
             "SELECT h.thread_id, h.thread_title, tt.key, h.source, h.bead_id, h.bead_title,
                     h.bead_status, h.bead_started_at, t.created_at
@@ -678,7 +793,8 @@ impl Store {
                 Some(s) => s.clone(),
                 None => self.last_activity(thread_id).unwrap_or(created),
             };
-            let hours = hours_between(&since, None);
+            let hours = sched_hours(&sched, &since, None);
+            let wall = hours_between(&since, None);
             let waiting_on = match bead_id {
                 Some(b) => bead_people(&self.conn, b)?
                     .into_iter()
@@ -696,17 +812,24 @@ impl Store {
                 bead_title,
                 bead_status,
                 bead_started_at: started,
-                waited: human_duration(hours),
+                waited: work_text(&sched, hours),
                 hours_open: hours,
+                waited_wall: human_duration(wall),
+                hours_open_wall: wall,
                 waiting_on,
                 refs: refs_for(&self.conn, Some(thread_id), None)?,
             });
         }
-        threads.sort_by(|a, b| b.hours_open.total_cmp(&a.hours_open));
+        threads.sort_by(|a, b| {
+            b.hours_open
+                .total_cmp(&a.hours_open)
+                .then(b.hours_open_wall.total_cmp(&a.hours_open_wall))
+        });
         let open = threads.len() as i64;
         let limit = self.limit()?;
         Ok(OpenThreads {
             open,
+            time_basis: sched.describe().basis,
             limit,
             slots_left: limit.map(|l| (l - open).max(0)),
             threads,
@@ -726,6 +849,7 @@ impl Store {
 
     /// One thread with all its beads, refs, people, parent and branches.
     pub fn show_thread(&self, thread_id: i64) -> Result<ThreadOut> {
+        let sched = self.schedule()?;
         let row = self
             .conn
             .query_row(
@@ -791,7 +915,8 @@ impl Store {
         for (bid, position, btitle, stage_key, bstatus, started_at, ended_at, notes, created_by) in
             raw
         {
-            let hours = hours_between(&started_at, ended_at.as_deref());
+            let hours = sched_hours(&sched, &started_at, ended_at.as_deref());
+            let wall = hours_between(&started_at, ended_at.as_deref());
             beads.push(BeadOut {
                 id: bid,
                 position,
@@ -800,8 +925,10 @@ impl Store {
                 status: bstatus,
                 started_at,
                 ended_at,
-                duration: human_duration(hours),
+                duration: work_text(&sched, hours),
                 hours,
+                duration_wall: human_duration(wall),
+                hours_wall: wall,
                 notes,
                 created_by,
                 people: bead_people(&self.conn, bid)?,
@@ -849,7 +976,11 @@ impl Store {
             vec![]
         };
 
-        let age = human_duration(hours_between(&created_at, closed_at.as_deref()));
+        let age = work_text(
+            &sched,
+            sched_hours(&sched, &created_at, closed_at.as_deref()),
+        );
+        let age_wall = human_duration(hours_between(&created_at, closed_at.as_deref()));
         Ok(ThreadOut {
             id,
             title,
@@ -861,6 +992,8 @@ impl Store {
             updated_at,
             closed_at,
             age,
+            age_wall,
+            time_basis: sched.describe().basis,
             parent_bead_id,
             parent_thread,
             branches,

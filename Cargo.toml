@@ -1,6 +1,6 @@
 [package]
 name = "green-chains"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Green Chains: a local tracker of stalled work tasks, with an MCP server for Claude Code"
@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10"
 rmcp = { version = "3.17", default-features = false, features = ["base64", "macros", "schemars", "server", "transport-io"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 schemars = "1"

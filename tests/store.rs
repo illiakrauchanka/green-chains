@@ -21,11 +21,11 @@ fn migrations_apply_once_and_are_idempotent() {
     let dir = std::env::temp_dir().join(format!("gc-test-{}", std::process::id()));
     let path = dir.join("nested").join("gc.db");
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 4);
+    assert_eq!(s.schema_version().unwrap(), 5);
     assert_eq!(s.limit().unwrap(), Some(7));
     drop(s);
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 4);
+    assert_eq!(s.schema_version().unwrap(), 5);
     assert_eq!(s.thread_types().unwrap().len(), 4);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -175,7 +175,9 @@ fn close_bead_with_backfilled_time_and_guards() {
     let t = s
         .close_bead(t.id, "done", Some("approved"), Some("2026-12-03T11:00:00Z"))
         .unwrap();
-    assert_eq!(t.beads[0].duration, "2d 4h");
+    // Dec 1 04:00 to Dec 3 08:00 in Buenos Aires: two full working days.
+    assert_eq!(t.beads[0].duration, "18h");
+    assert_eq!(t.beads[0].duration_wall, "2d 4h");
     assert!(
         s.close_bead(t.id, "done", None, None).is_err(),
         "no open bead left"
@@ -331,4 +333,65 @@ fn durations_read_well() {
     assert_eq!(human_duration(3.5), "3h 30m");
     assert_eq!(human_duration(48.0), "2d");
     assert_eq!(human_duration(52.0), "2d 4h");
+}
+
+#[test]
+fn work_schedule_can_change_and_is_checked() {
+    let mut s = Store::open_in_memory().unwrap();
+    let w = s.work_schedule().unwrap();
+    assert!(w.enabled);
+    assert_eq!(w.time_zone, "America/Argentina/Buenos_Aires");
+    assert_eq!(w.days, vec!["mon", "tue", "wed", "thu", "fri"]);
+    assert_eq!((w.start.as_str(), w.end.as_str()), ("09:00", "18:00"));
+
+    let w = s
+        .set_work_schedule(green_chains::store::ScheduleUpdate {
+            start: Some("10:00".into()),
+            end: Some("19:30".into()),
+            days: Some("mon-thu".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(w.days, vec!["mon", "tue", "wed", "thu"]);
+    assert_eq!(w.hours_per_day, 9.5);
+    assert_eq!(s.work_schedule().unwrap(), w);
+
+    // A bad value changes nothing.
+    assert!(
+        s.set_work_schedule(green_chains::store::ScheduleUpdate {
+            time_zone: Some("Nowhere/City".into()),
+            ..Default::default()
+        })
+        .is_err()
+    );
+    assert_eq!(s.work_schedule().unwrap(), w);
+
+    // Off: working time equals wall time.
+    let t = s.open_thread(thread("T")).unwrap();
+    let t = s
+        .add_bead(
+            t.id,
+            NewBead {
+                title: Some("Review".into()),
+                started_at: Some("2026-12-03T12:00:00Z".into()),
+                ..Default::default()
+            },
+            true,
+            None,
+        )
+        .unwrap();
+    let t = s
+        .close_bead(t.id, "done", None, Some("2026-12-07T12:00:00Z"))
+        .unwrap();
+    // Thu 09:00 to Mon 09:00 local: Thursday 10:00 to 19:30 counts, Friday and the weekend do not.
+    assert_eq!(t.beads[0].duration, "9h 30m");
+    assert_eq!(t.beads[0].duration_wall, "4d");
+    s.set_work_schedule(green_chains::store::ScheduleUpdate {
+        enabled: Some(false),
+        ..Default::default()
+    })
+    .unwrap();
+    let t = s.show_thread(t.id).unwrap();
+    assert_eq!(t.beads[0].duration, "4d");
+    assert_eq!(t.time_basis, "wall clock time");
 }
