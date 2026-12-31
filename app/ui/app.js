@@ -10,7 +10,7 @@ const state = {
   board: null,
   selected: null, // { thread: id, bead: id or null }
   lastOk: null,
-  tab: ["people", "dashboard", "prs"].includes(localStorage.getItem("gc.tab")) ? localStorage.getItem("gc.tab") : "threads",
+  tab: ["people", "dashboard", "prs", "nya"].includes(localStorage.getItem("gc.tab")) ? localStorage.getItem("gc.tab") : "threads",
   period: localStorage.getItem("gc.period") || "30",
   stats: null,
   openPerson: null,
@@ -60,11 +60,23 @@ async function fetchMyPrs() {
   return demoMyPrs();
 }
 
+// The NYA (Need Your Attention) tab: PRs and MRs waiting on your review.
+async function fetchReviewPrs() {
+  const tauri = window.__TAURI__;
+  if (tauri && tauri.core) return tauri.core.invoke("review_prs");
+  return demoReviewPrs();
+}
+
 async function refresh() {
   try {
-    if (state.tab === "prs") {
-      state.prs = await fetchMyPrs();
-      renderMyPrs();
+    if (state.tab === "prs" || state.tab === "nya") {
+      const tab = state.tab;
+      const got = tab === "nya" ? await fetchReviewPrs() : await fetchMyPrs();
+      // The tab may have changed while the list was on its way.
+      if (state.tab === tab) {
+        state.prs = got;
+        renderMyPrs();
+      }
     } else if (state.tab === "people") {
       state.stats = await fetchStats();
       renderPeople();
@@ -88,14 +100,18 @@ function setTab(tab) {
   localStorage.setItem("gc.tab", tab);
   const people = tab === "people";
   const dash = tab === "dashboard";
-  const prs = tab === "prs";
+  const nya = tab === "nya";
+  // My PRs and NYA share one table view.
+  const prs = tab === "prs" || nya;
   const threads = !people && !dash && !prs;
   $("tab-threads").classList.toggle("active", threads);
   $("tab-people").classList.toggle("active", people);
   $("tab-dashboard").classList.toggle("active", dash);
-  $("tab-prs").classList.toggle("active", prs);
+  $("tab-prs").classList.toggle("active", tab === "prs");
+  $("tab-nya").classList.toggle("active", nya);
+  if (prs && state.prs && (state.prs.kind || "mine") !== (nya ? "review" : "mine")) state.prs = null;
   $("prs-view").hidden = !prs;
-  // My PRs takes the whole width, so the repo feed steps aside there.
+  // My PRs and NYA take the whole width, so the repo feed steps aside there.
   $("feed").hidden = prs;
   $("main").hidden = !threads;
   $("people-view").hidden = !people;
@@ -926,11 +942,12 @@ function reviewText(p) {
   return REVIEW_TEXT[p.review_state] || p.review_state;
 }
 
-function prsText(d) {
-  const lines = [`My open PRs (${d.prs.length})`];
+function prsText(d, review) {
+  const lines = [review ? `Waiting for my review (${d.prs.length})` : `My open PRs (${d.prs.length})`];
   d.prs.forEach((p, i) => {
     const bits = [`${ageText(p.opened_at)} old`, reviewText(p)];
-    if (p.waiting_on.length) bits.push("waiting on " + joinNames(p.waiting_on));
+    if (review && p.author) bits.push("by " + p.author);
+    if (!review && p.waiting_on.length) bits.push("waiting on " + joinNames(p.waiting_on));
     if (p.ci) bits.push("CI " + (CI_TEXT[p.ci] || p.ci));
     if (p.draft) bits.push("draft");
     lines.push(`${i + 1}. ${p.title} (${p.repo}#${p.number}): ${bits.join(", ")}`, `   ${p.url}`);
@@ -941,6 +958,10 @@ function prsText(d) {
 function renderMyPrs() {
   const d = state.prs;
   if (!d) return;
+  // NYA lists other people's PRs waiting on your review: the last column
+  // is who opened it (who waits on you) instead of who you wait on.
+  const review = state.tab === "nya";
+  $("prs-who-h").textContent = review ? "Author" : "Waiting on";
   const pad = (n) => String(n).padStart(2, "0");
   const status = $("prs-status");
   status.replaceChildren();
@@ -959,15 +980,16 @@ function renderMyPrs() {
       if (s.last_error) status.append(el("div", "feed-error", `${s.base_url.replace(/^https?:\/\//, "")}: ${s.last_error}`));
     }
   }
-  $("prs-title").textContent = `Your open PRs${d.prs.length ? ` (${d.prs.length})` : ""}`;
+  const heading = review ? "Waiting for your review" : "Your open PRs";
+  $("prs-title").textContent = `${heading}${d.prs.length ? ` (${d.prs.length})` : ""}`;
   const copyBox = $("prs-copy");
   copyBox.replaceChildren();
-  if (d.prs.length) copyBox.append(copyButton(() => prsText(d), "list", "Copy list"));
+  if (d.prs.length) copyBox.append(copyButton(() => prsText(d, review), "list", "Copy list"));
   const body = $("prs-body");
   body.replaceChildren();
   if (!d.prs.length) {
     const tr = el("tr");
-    const td = el("td", "empty-state", d.sources.length ? "No open PRs or MRs. Nice." : "Nothing fetched yet.");
+    const td = el("td", "empty-state", !d.sources.length ? "Nothing fetched yet." : review ? "Nobody is waiting on your review. Nice." : "No open PRs or MRs. Nice.");
     td.colSpan = 7;
     tr.append(td);
     body.append(tr);
@@ -989,14 +1011,20 @@ function renderMyPrs() {
     if (p.draft) tags.append(el("span", "badge", "draft"));
     titleTd.append(tags);
     tr.append(titleTd);
-    const waitTd = el("td", "pr-wait" + (p.waiting_on.length ? " waits" : " muted"), p.waiting_on.length ? p.waiting_on.join(", ") : "nobody");
-    if (p.waiting_on.length) waitTd.title = p.waiting_on.join(", ");
+    let waitTd;
+    if (review) {
+      waitTd = el("td", "pr-wait waits", p.author || "?");
+      if (p.author) waitTd.title = p.author + " waits on your review";
+    } else {
+      waitTd = el("td", "pr-wait" + (p.waiting_on.length ? " waits" : " muted"), p.waiting_on.length ? p.waiting_on.join(", ") : "nobody");
+      if (p.waiting_on.length) waitTd.title = p.waiting_on.join(", ");
+    }
     tr.append(waitTd);
     const cpTd = el("td");
     cpTd.append(copyButton(() => p.url, "link"));
     tr.append(cpTd);
     const opened = new Date(p.opened_at).toLocaleString();
-    tr.title = `${p.repo}#${p.number}\n${p.title}\nOpened ${opened}${p.approved_by.length ? "\nApproved by " + joinNames(p.approved_by) : ""}\n${p.url}`;
+    tr.title = `${p.repo}#${p.number}\n${p.title}\nOpened ${opened}${review && p.author ? " by " + p.author : ""}${p.approved_by.length ? "\nApproved by " + joinNames(p.approved_by) : ""}\n${p.url}`;
     tr.addEventListener("click", () => openUrl(p.url));
     body.append(tr);
   }
@@ -1097,6 +1125,7 @@ function start() {
   $("tab-people").addEventListener("click", () => setTab("people"));
   $("tab-dashboard").addEventListener("click", () => setTab("dashboard"));
   $("tab-prs").addEventListener("click", () => setTab("prs"));
+  $("tab-nya").addEventListener("click", () => setTab("nya"));
   $("prs-poll").addEventListener("click", () => {
     const tauri = window.__TAURI__;
     if (tauri && tauri.core) tauri.core.invoke("poll_my_prs_now");
@@ -1137,6 +1166,7 @@ function demoMyPrs() {
     approved_by: [], changes_by: [], waiting_on: [],
   }, extra);
   return Promise.resolve({
+    kind: "mine",
     poll_hour: 11,
     sources: [{ host: "github", base_url: "https://github.com", login: "you", last_polled_at: at(3) },
               { host: "gitlab", base_url: "https://gitlab.acme.io", last_polled_at: at(3), last_error: "HTTP 401 (no access: set GITLAB_TOKEN or run glab auth login)" }],
@@ -1145,6 +1175,25 @@ function demoMyPrs() {
       pr(131, "acme/infra", "Raise HPA max replicas", 24 * 4, "changes_requested", { changes_by: ["alex"], ci: "failure" }),
       pr(57, "acme/observability", "Alert on vLLM queue depth", 20, "approved", { approved_by: ["olga"], ci: "pending" }),
       pr(12, "acme/airflow-dags", "Retry policy for MLflow sync", 5, "none", { draft: true }),
+    ],
+  });
+}
+
+function demoReviewPrs() {
+  const at = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+  const pr = (n, repo, title, h, author, review_state, extra) => Object.assign({
+    host: "github", repo, repo_url: "https://github.com/" + repo, number: n, title, author,
+    url: `https://github.com/${repo}/pull/${n}`, draft: false, opened_at: at(h), review_state,
+    approved_by: [], changes_by: [], waiting_on: ["you"],
+  }, extra);
+  return Promise.resolve({
+    kind: "review",
+    poll_hour: 11,
+    sources: [{ host: "github", base_url: "https://github.com", login: "you", last_polled_at: at(3) }],
+    prs: [
+      pr(204, "acme/infra", "Move Karpenter to the platform node pool", 24 * 9, "dana", "waiting", { ci: "success" }),
+      pr(88, "acme/airflow-dags", "Daily backfill for the feature store", 24 * 2, "max", "approved", { approved_by: ["olga"], ci: "failure" }),
+      pr(19, "acme/observability", "Dashboards for GPU memory", 6, "alex", "waiting", { ci: "pending" }),
     ],
   });
 }

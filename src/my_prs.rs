@@ -1,7 +1,9 @@
-//! My open PRs: the user's own open pull requests and merge requests, as
-//! the desktop app last fetched them. "My" is whoever the token on the
-//! machine belongs to. This module stores, parses and decides when the
-//! daily fetch is due; the desktop app does the HTTP calls.
+//! My open PRs and review requests: the user's own open pull requests and
+//! merge requests (kind `mine`, My PRs tab) and other people's that wait on
+//! the user's review (kind `review`, NYA tab), as the desktop app last
+//! fetched them. "My" is whoever the token on the machine belongs to. This
+//! module stores, parses and decides when the daily fetch is due; the
+//! desktop app does the HTTP calls.
 
 use std::collections::BTreeMap;
 
@@ -16,6 +18,11 @@ use crate::store::{Store, normalize_time, now};
 /// The hour of the day (local clock) of the daily fetch when nothing is set.
 pub const DEFAULT_POLL_HOUR: u32 = 11;
 
+/// The user's own open PRs and MRs.
+pub const KIND_MINE: &str = "mine";
+/// Open PRs and MRs where the user is asked to review.
+pub const KIND_REVIEW: &str = "review";
+
 /// One open PR or MR, ready to store.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct NewMyPr {
@@ -23,6 +30,8 @@ pub struct NewMyPr {
     pub number: i64,
     pub title: String,
     pub url: String,
+    /// Who opened it.
+    pub author: Option<String>,
     pub draft: bool,
     pub opened_at: String,
     pub updated_at: Option<String>,
@@ -56,6 +65,8 @@ pub struct MyPr {
     pub number: i64,
     pub title: String,
     pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
     pub draft: bool,
     pub opened_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -82,6 +93,8 @@ pub struct MyPrSource {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct MyPrs {
+    /// Which list this is: `mine` or `review`.
+    pub kind: String,
     /// Hour of the daily fetch, local clock.
     pub poll_hour: u32,
     pub sources: Vec<MyPrSource>,
@@ -233,6 +246,7 @@ pub fn github_my_pr(
         number: item.get("number")?.as_i64()?,
         title: str_at(item, &["title"]).unwrap_or("(no title)").to_string(),
         url: str_at(item, &["html_url"])?.to_string(),
+        author: str_at(item, &["user", "login"]).map(String::from),
         draft,
         opened_at: normalize_time(str_at(item, &["created_at"])?).ok()?,
         updated_at: str_at(item, &["updated_at"]).and_then(|t| normalize_time(t).ok()),
@@ -281,6 +295,7 @@ pub fn gitlab_my_mr(mr: &Value, approvals: Option<&Value>) -> Option<NewMyPr> {
         number: mr.get("iid")?.as_i64()?,
         title: str_at(mr, &["title"]).unwrap_or("(no title)").to_string(),
         url: str_at(mr, &["web_url"])?.to_string(),
+        author: str_at(mr, &["author", "username"]).map(String::from),
         draft,
         opened_at: normalize_time(str_at(mr, &["created_at"])?).ok()?,
         updated_at: str_at(mr, &["updated_at"]).and_then(|t| normalize_time(t).ok()),
@@ -289,6 +304,14 @@ pub fn gitlab_my_mr(mr: &Value, approvals: Option<&Value>) -> Option<NewMyPr> {
         waiting_on,
         ci,
     })
+}
+
+/// Whether a review request still waits on `me`. GitHub drops a reviewer
+/// from the request once they review, so every hit there waits. GitLab
+/// keeps reviewers listed after they approve, so an MR that `me` approved
+/// no longer waits on them.
+pub fn waits_on_me(pr: &NewMyPr, me: &str) -> bool {
+    !pr.approved_by.iter().any(|a| a.eq_ignore_ascii_case(me))
 }
 
 fn names(json: String) -> Vec<String> {
@@ -353,12 +376,25 @@ impl Store {
         Ok(oldest)
     }
 
-    /// Replace everything stored for one host with a fresh fetch.
+    /// Replace the user's own PRs stored for one host with a fresh fetch.
     pub fn replace_my_prs(
         &mut self,
         host: &str,
         base_url: &str,
         login: &str,
+        prs: &[NewMyPr],
+    ) -> Result<()> {
+        self.replace_prs(host, base_url, login, KIND_MINE, prs)
+    }
+
+    /// Replace the stored PRs of one kind (`mine`, `review`) for one host
+    /// with a fresh fetch. Other kinds stay as they are.
+    pub fn replace_prs(
+        &mut self,
+        host: &str,
+        base_url: &str,
+        login: &str,
+        kind: &str,
         prs: &[NewMyPr],
     ) -> Result<()> {
         let tx = self.conn_mut().transaction()?;
@@ -370,22 +406,24 @@ impl Store {
             params![host, base_url, login, now()],
         )?;
         tx.execute(
-            "DELETE FROM my_prs WHERE host = ?1 AND base_url = ?2",
-            params![host, base_url],
+            "DELETE FROM my_prs WHERE host = ?1 AND base_url = ?2 AND kind = ?3",
+            params![host, base_url, kind],
         )?;
         for p in prs {
             tx.execute(
-                "INSERT INTO my_prs (host, base_url, repo, number, title, url, draft, opened_at,
-                   updated_at, review_state, approved_by, changes_by, waiting_on, ci)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
-                 ON CONFLICT (host, base_url, repo, number) DO NOTHING",
+                "INSERT INTO my_prs (host, base_url, kind, repo, number, title, url, author, draft,
+                   opened_at, updated_at, review_state, approved_by, changes_by, waiting_on, ci)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                 ON CONFLICT (host, base_url, kind, repo, number) DO NOTHING",
                 params![
                     host,
                     base_url,
+                    kind,
                     p.repo,
                     p.number,
                     p.title,
                     p.url,
+                    p.author,
                     p.draft,
                     p.opened_at,
                     p.updated_at,
@@ -417,6 +455,17 @@ impl Store {
 
     /// Everything the My PRs tab shows, oldest PR first.
     pub fn my_prs(&self) -> Result<MyPrs> {
+        self.prs_of_kind(KIND_MINE)
+    }
+
+    /// Everything the NYA tab shows: PRs and MRs waiting on the user's
+    /// review, oldest first.
+    pub fn review_prs(&self) -> Result<MyPrs> {
+        self.prs_of_kind(KIND_REVIEW)
+    }
+
+    /// The sources and the stored PRs of one kind, oldest first.
+    pub fn prs_of_kind(&self, kind: &str) -> Result<MyPrs> {
         let mut stmt = self.conn().prepare(
             "SELECT host, base_url, login, last_polled_at, last_error
              FROM my_pr_sources ORDER BY host, base_url",
@@ -434,11 +483,11 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut stmt = self.conn().prepare(
             "SELECT host, base_url, repo, number, title, url, draft, opened_at, updated_at,
-                    review_state, approved_by, changes_by, waiting_on, ci
-             FROM my_prs ORDER BY opened_at, id",
+                    review_state, approved_by, changes_by, waiting_on, ci, author
+             FROM my_prs WHERE kind = ?1 ORDER BY opened_at, id",
         )?;
         let prs = stmt
-            .query_map([], |r| {
+            .query_map([kind], |r| {
                 let base: String = r.get(1)?;
                 let repo: String = r.get(2)?;
                 Ok(MyPr {
@@ -456,10 +505,12 @@ impl Store {
                     changes_by: names(r.get(11)?),
                     waiting_on: names(r.get(12)?),
                     ci: r.get(13)?,
+                    author: r.get(14)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(MyPrs {
+            kind: kind.to_string(),
             poll_hour: self.my_prs_poll_hour()?,
             sources,
             prs,

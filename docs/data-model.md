@@ -99,7 +99,7 @@ Graph edges between threads, beyond branching. `kind` is `blocks`, `related` or 
 
 ### my_pr_sources and my_prs
 
-A snapshot of the user's own open PRs and MRs for the desktop app's My PRs tab, one source row per host (with the login the token belongs to, when it was last fetched and the last error) and one row per open PR or MR. The app replaces a host's rows on every fetch, so there is no history here. Reviewers and approvers are JSON arrays of names; `review_state` is `changes_requested`, `waiting`, `approved` or `none`; `ci` is `success`, `failure`, `pending` or null. The daily fetch hour is `settings.my_prs_poll_hour` (default 11, local clock).
+A snapshot of open PRs and MRs for the desktop app's My PRs and NYA tabs, one source row per host (with the login the token belongs to, when it was last fetched and the last error) and one row per open PR or MR. The app replaces a host's rows of one kind on every fetch, so there is no history here. Reviewers and approvers are JSON arrays of names; `review_state` is `changes_requested`, `waiting`, `approved` or `none`; `ci` is `success`, `failure`, `pending` or null. `kind` says which list a row belongs to: `mine` (the user's own, My PRs tab) or `review` (other people's where the user is asked to review, NYA tab); more kinds can be added later without a schema change, and `author` is who opened the PR. The daily fetch hour is `settings.my_prs_poll_hour` (default 11, local clock).
 
 ## The graph
 

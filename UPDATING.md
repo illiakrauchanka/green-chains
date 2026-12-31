@@ -2,7 +2,7 @@
 
 Steps for updating Green Chains on a machine where it is already installed. Written so that Claude Code can follow them one by one after `git pull`. Run every command from any folder; none of them needs this checkout.
 
-Current version: **0.10.1** (see `version` in `Cargo.toml`).
+Current version: **0.11.0** (see `version` in `Cargo.toml`).
 
 ## 1. Update the MCP server binary
 
@@ -33,6 +33,14 @@ green-chains-app
 If you use the bundled `Green Chains.app` from `/Applications` instead, rebuild it as the README describes under Desktop app and copy it over the old one.
 
 ## 4. Notes for this version
+
+### 0.11.0
+
+* Do all three steps above. Migration `0012_review_requests` raises the database schema to 12, and an older `green-chains-mcp` refuses a schema 12 database, so update the MCP server binary as well as the app. The plugin itself did not change apart from its version. Your existing My PRs rows are kept.
+* The app has a fifth tab, NYA (Need Your Attention; hover the tab for the full name): open PRs (GitHub) and MRs (GitLab) of other people where you are added as a reviewer, oldest first. Same columns as My PRs, except the last one is Author, the person waiting on you. The repo feed hides on this tab too.
+* It uses the same daily fetch at `my_prs_poll_hour` (11:00 by default) and the same Check now button, on either tab, and the same tokens as My PRs. No new setup.
+* For now only requests to you by name count. On GitHub a request to a team you are in is left out, and a PR drops off once you review it. On GitLab an MR drops off once you approve it.
+* After updating, open the app, go to the NYA tab and press Check now to fill it right away.
 
 ### 0.10.1
 

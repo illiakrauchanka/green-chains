@@ -145,6 +145,8 @@ The column on the right is the repo feed: merged PRs and MRs and direct pushes t
 
 The My PRs tab lists your own open pull requests (GitHub) and merge requests (GitLab), oldest first, in the columns Age (in days), Status (CI), Repo, PR (with its review state: approvals, changes requested or in review) and Waiting on, plus a copy button for the link; click a row to open it. The repo feed hides while this tab is open, so the table uses the whole window. "You" is whoever the token belongs to, and the list covers every repo that token can see on github.com and on each host of a watched repo, not only the watched repos. The app fetches it once a day at 11:00 on the computer's clock while it runs; if the app was closed then, it fetches on the next start. Check now fetches right away. To use another hour, set `my_prs_poll_hour` (0 to 23) in the `settings` table.
 
+The NYA tab (Need Your Attention) lists open pull requests and merge requests of other people where you are added as a reviewer, oldest first, with the same columns as My PRs except that the last one is Author, the person waiting on you. On GitHub it covers requests to you by name (not to a team you are in), and a PR drops off once you review it; on GitLab an MR drops off once you approve it. It uses the same daily fetch, Check now button and tokens as My PRs.
+
 It uses the system WebView, so it is a few megabytes, and it reads the same database as the MCP server (`--db`, then `GREEN_CHAINS_DB`, then `~/.green-chains/green-chains.db`). An app started from Finder does not see `GREEN_CHAINS_DB` from your shell profile, so keep the default path or pass `--db`.
 
 Quickest way on macOS, a plain binary:

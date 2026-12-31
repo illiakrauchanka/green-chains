@@ -1,6 +1,8 @@
 use chrono::{TimeZone, Utc};
 use chrono_tz::America::Argentina::Buenos_Aires as BA;
-use green_chains::my_prs::{NewMyPr, daily_due, github_ci, github_my_pr, gitlab_my_mr};
+use green_chains::my_prs::{
+    KIND_REVIEW, NewMyPr, daily_due, github_ci, github_my_pr, gitlab_my_mr, waits_on_me,
+};
 use green_chains::store::Store;
 use serde_json::json;
 
@@ -151,4 +153,92 @@ fn stores_a_snapshot_per_host_oldest_first() {
     s.set_my_prs_poll_hour(9).unwrap();
     assert_eq!(s.my_prs().unwrap().poll_hour, 9);
     assert!(s.set_my_prs_poll_hour(24).is_err());
+}
+
+#[test]
+fn review_requests_have_an_author_and_their_own_list() {
+    // A GitHub search hit for user-review-requested:me, opened by dana.
+    let item = json!({
+        "number": 204, "title": "Move Karpenter", "html_url": "https://github.com/acme/infra/pull/204",
+        "repository_url": "https://api.github.com/repos/acme/infra", "user": {"login": "dana"},
+        "created_at": "2026-12-22T10:00:00Z"
+    });
+    let pr = json!({"requested_reviewers": [{"login": "me"}]});
+    let p = github_my_pr(&item, Some(&pr), &[], None, "me").unwrap();
+    assert_eq!(p.author.as_deref(), Some("dana"));
+    assert!(waits_on_me(&p, "me"));
+
+    // GitLab keeps a reviewer listed after they approve: that MR no longer waits.
+    let mr = json!({
+        "iid": 9, "title": "Tune HPA", "web_url": "https://gitlab.example.com/platform/tf/-/merge_requests/9",
+        "references": {"full": "platform/tf!9"}, "created_at": "2026-12-28T09:00:00Z",
+        "author": {"username": "alex"}, "reviewers": [{"username": "me"}]
+    });
+    let approved = json!({"approved_by": [{"user": {"username": "me"}}]});
+    let m = gitlab_my_mr(&mr, Some(&approved)).unwrap();
+    assert_eq!(m.author.as_deref(), Some("alex"));
+    assert!(!waits_on_me(&m, "me"));
+    assert!(waits_on_me(&gitlab_my_mr(&mr, None).unwrap(), "me"));
+
+    // Own PRs and review requests are stored side by side; replacing one
+    // list leaves the other alone, and the same PR may be in both.
+    let mut s = Store::open_in_memory().unwrap();
+    let base = "https://github.com";
+    s.replace_my_prs("github", base, "me", std::slice::from_ref(&p))
+        .unwrap();
+    s.replace_prs("github", base, "me", KIND_REVIEW, std::slice::from_ref(&p))
+        .unwrap();
+    s.replace_prs("github", base, "me", KIND_REVIEW, &[])
+        .unwrap();
+    assert_eq!(s.my_prs().unwrap().prs.len(), 1);
+    assert!(s.review_prs().unwrap().prs.is_empty());
+    s.replace_prs("github", base, "me", KIND_REVIEW, &[p])
+        .unwrap();
+    let got = s.review_prs().unwrap();
+    assert_eq!(got.kind, "review");
+    assert_eq!(got.prs.len(), 1);
+    assert_eq!(got.prs[0].author.as_deref(), Some("dana"));
+    assert_eq!(s.my_prs().unwrap().kind, "mine");
+}
+
+#[test]
+fn upgrading_from_schema_11_keeps_my_prs() {
+    let dir = std::env::temp_dir().join(format!("gc-myprs-up-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("t.db");
+    let _ = std::fs::remove_file(&db);
+    {
+        let c = rusqlite::Connection::open(&db).unwrap();
+        for sql in [
+            include_str!("../migrations/0001_init.sql"),
+            include_str!("../migrations/0002_seed_thread_types.sql"),
+            include_str!("../migrations/0003_open_thread_limit.sql"),
+            include_str!("../migrations/0004_incident_type.sql"),
+            include_str!("../migrations/0005_work_schedule.sql"),
+            include_str!("../migrations/0006_ref_summary.sql"),
+            include_str!("../migrations/0007_thread_resolution.sql"),
+            include_str!("../migrations/0008_thread_due.sql"),
+            include_str!("../migrations/0009_repo_feed.sql"),
+            include_str!("../migrations/0010_thread_category.sql"),
+            include_str!("../migrations/0011_my_prs.sql"),
+        ] {
+            c.execute_batch(sql).unwrap();
+        }
+        c.pragma_update(None, "user_version", 11).unwrap();
+        c.execute_batch(
+            "INSERT INTO my_pr_sources (host, base_url, login) VALUES ('github', 'https://github.com', 'me');
+             INSERT INTO my_prs (host, base_url, repo, number, title, url, opened_at, review_state)
+             VALUES ('github', 'https://github.com', 'acme/infra', 5, 'Old PR',
+                     'https://github.com/acme/infra/pull/5', '2026-12-01T00:00:00.000Z', 'none');",
+        )
+        .unwrap();
+    }
+    let s = Store::open(&db).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 12);
+    let mine = s.my_prs().unwrap();
+    assert_eq!(mine.prs.len(), 1);
+    assert_eq!(mine.prs[0].number, 5);
+    assert!(s.review_prs().unwrap().prs.is_empty());
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
 }

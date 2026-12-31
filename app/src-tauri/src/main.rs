@@ -113,7 +113,22 @@ fn my_prs(state: tauri::State<'_, AppState>) -> Result<green_chains::my_prs::MyP
     })
 }
 
-/// Fetch the user's open PRs now instead of waiting for the daily hour.
+/// The NYA (Need Your Attention) tab: open PRs and MRs waiting on the
+/// user's review, as last fetched.
+#[tauri::command]
+fn review_prs(state: tauri::State<'_, AppState>) -> Result<green_chains::my_prs::MyPrs, String> {
+    let mut guard = state.store.lock().map_err(|e| e.to_string())?;
+    if guard.is_none() {
+        *guard = Some(Store::open(&state.db_path).map_err(|e| format!("{e:#}"))?);
+    }
+    let store = guard.as_ref().expect("store was just set");
+    store.review_prs().map_err(|e| {
+        *guard = None;
+        format!("{e:#}")
+    })
+}
+
+/// Fetch the user's open PRs (and review requests) now instead of waiting for the daily hour.
 #[tauri::command]
 fn poll_my_prs_now(state: tauri::State<'_, AppState>) {
     state.my_prs_now.store(true, Ordering::SeqCst);
@@ -233,6 +248,7 @@ fn main() {
             repo_feed,
             poll_repos_now,
             my_prs,
+            review_prs,
             poll_my_prs_now,
             open_url,
             copy_text

@@ -1,6 +1,7 @@
 //! Polls watched repos on GitHub and GitLab for merges and direct pushes
 //! to the default branch, and once a day fetches the user's own open PRs
-//! and MRs for the My PRs tab. Read only calls. Tokens
+//! and MRs for the My PRs tab and the ones waiting on the user's review for
+//! the NYA tab. Read only calls. Tokens
 //! come from the environment or from the gh and glab command line tools,
 //! stay in memory, and are never written to the database or logs.
 
@@ -17,7 +18,9 @@ use green_chains::feed::{
     NewEvent, WatchedRepo, github_commit_event, github_pr_event, gitlab_commit_event,
     gitlab_mr_event,
 };
-use green_chains::my_prs::{NewMyPr, daily_due, github_ci, github_my_pr, gitlab_my_mr};
+use green_chains::my_prs::{
+    KIND_MINE, KIND_REVIEW, NewMyPr, daily_due, github_ci, github_my_pr, gitlab_my_mr, waits_on_me,
+};
 use green_chains::store::Store;
 use serde_json::Value;
 
@@ -27,7 +30,7 @@ const FIRST_LOOK_BACK_HOURS: i64 = 24;
 const OVERLAP_MINUTES: i64 = 10;
 /// At most this many commits are checked for a PR or MR per poll.
 const MAX_COMMITS: usize = 30;
-/// At most this many of the user's own open PRs or MRs per host.
+/// At most this many PRs or MRs per list (own, review requests) per host.
 const MAX_MY_PRS: usize = 50;
 
 pub struct Poller {
@@ -143,7 +146,19 @@ impl Poller {
         }
         for (host, base, token) in sources {
             match fetch_my_prs(&host, &base, token.as_deref()) {
-                Ok((login, prs)) => store.replace_my_prs(&host, &base, &login, &prs)?,
+                Ok(f) => {
+                    store.replace_prs(&host, &base, &f.login, KIND_MINE, &f.mine)?;
+                    // A failed review list keeps the last one and shows the
+                    // error, without losing the fresh My PRs list.
+                    match f.review {
+                        Ok(prs) => store.replace_prs(&host, &base, &f.login, KIND_REVIEW, &prs)?,
+                        Err(e) => store.mark_my_prs_error(
+                            &host,
+                            &base,
+                            &format!("review requests: {e:#}"),
+                        )?,
+                    }
+                }
                 Err(e) => store.mark_my_prs_error(&host, &base, &format!("{e:#}"))?,
             }
         }
@@ -197,9 +212,18 @@ fn api_root(host: &str, base: &str) -> String {
     }
 }
 
-/// The user's open PRs (GitHub) or MRs (GitLab) on one host, with the
-/// login the token belongs to.
-fn fetch_my_prs(host: &str, base: &str, token: Option<&str>) -> Result<(String, Vec<NewMyPr>)> {
+/// One host's fetch: who the token is, their own open PRs, and the open
+/// PRs waiting on their review (its own result, so one failing search does
+/// not lose the other list).
+struct HostFetch {
+    login: String,
+    mine: Vec<NewMyPr>,
+    review: Result<Vec<NewMyPr>>,
+}
+
+/// The user's open PRs (GitHub) or MRs (GitLab) on one host, and the ones
+/// waiting on their review, with the login the token belongs to.
+fn fetch_my_prs(host: &str, base: &str, token: Option<&str>) -> Result<HostFetch> {
     if token.is_none() {
         bail!(
             "no token, so the API cannot tell who you are ({})",
@@ -213,20 +237,44 @@ fn fetch_my_prs(host: &str, base: &str, token: Option<&str>) -> Result<(String, 
     let c = Client::new(host, token);
     let api = api_root(host, base);
     if host == "github" {
-        fetch_my_github(&c, &api)
+        let me = github_login(&c, &api)?;
+        let mine = github_search(&c, &api, &me, &format!("author:{me}"))?;
+        // Asked by name only; requests to a team the user is in are left
+        // out for now. GitHub drops the request once they review.
+        let review = github_search(&c, &api, &me, &format!("user-review-requested:{me}"));
+        Ok(HostFetch {
+            login: me,
+            mine,
+            review,
+        })
     } else {
-        fetch_my_gitlab(&c, &api)
+        let me = gitlab_login(&c, &api)?;
+        let mine = gitlab_list(&c, &api, "scope=created_by_me")?;
+        let review = gitlab_list(
+            &c,
+            &api,
+            &format!("scope=all&reviewer_username={}", enc(&me)),
+        )
+        .map(|v| v.into_iter().filter(|p| waits_on_me(p, &me)).collect());
+        Ok(HostFetch {
+            login: me,
+            mine,
+            review,
+        })
     }
 }
 
-fn fetch_my_github(c: &Client, api: &str) -> Result<(String, Vec<NewMyPr>)> {
-    let me = c
-        .get(&format!("{api}/user"))?
+fn github_login(c: &Client, api: &str) -> Result<String> {
+    Ok(c.get(&format!("{api}/user"))?
         .get("login")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("no login in the user answer"))?
-        .to_string();
-    let q = format!("is:pr is:open archived:false author:{me}");
+        .to_string())
+}
+
+/// Open PRs matching `filter` (for example author:me), oldest first.
+fn github_search(c: &Client, api: &str, me: &str, filter: &str) -> Result<Vec<NewMyPr>> {
+    let q = format!("is:pr is:open archived:false {filter}");
     let found = c.get(&format!(
         "{api}/search/issues?q={}&sort=created&order=asc&per_page={MAX_MY_PRS}",
         enc(&q)
@@ -256,22 +304,26 @@ fn fetch_my_github(c: &Client, api: &str) -> Result<(String, Vec<NewMyPr>)> {
             let status = c.get(&format!("{repo_api}/commits/{sha}/status")).ok();
             github_ci(runs.as_ref(), status.as_ref())
         });
-        if let Some(p) = github_my_pr(&item, pr.as_ref(), &reviews, ci, &me) {
+        if let Some(p) = github_my_pr(&item, pr.as_ref(), &reviews, ci, me) {
             out.push(p);
         }
     }
-    Ok((me, out))
+    Ok(out)
 }
 
-fn fetch_my_gitlab(c: &Client, api: &str) -> Result<(String, Vec<NewMyPr>)> {
-    let me = c
-        .get(&format!("{api}/user"))?
+fn gitlab_login(c: &Client, api: &str) -> Result<String> {
+    Ok(c.get(&format!("{api}/user"))?
         .get("username")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("no username in the user answer"))?
-        .to_string();
+        .to_string())
+}
+
+/// Open MRs matching `filter` (a query string such as scope=created_by_me),
+/// oldest first.
+fn gitlab_list(c: &Client, api: &str, filter: &str) -> Result<Vec<NewMyPr>> {
     let mrs = c.get(&format!(
-        "{api}/merge_requests?scope=created_by_me&state=opened&order_by=created_at&sort=asc&per_page={MAX_MY_PRS}"
+        "{api}/merge_requests?{filter}&state=opened&order_by=created_at&sort=asc&per_page={MAX_MY_PRS}"
     ))?;
     let mut out = Vec::new();
     for mr in as_list(mrs) {
@@ -289,7 +341,7 @@ fn fetch_my_gitlab(c: &Client, api: &str) -> Result<(String, Vec<NewMyPr>)> {
             out.push(p);
         }
     }
-    Ok((me, out))
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
