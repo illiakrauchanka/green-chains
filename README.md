@@ -47,7 +47,7 @@ If you registered the server by hand before (`claude mcp add ... green-chains`),
 claude mcp remove --scope user green-chains
 ```
 
-The repository holds two Rust packages, so `cargo install` needs the package name `green-chains` at the end. To update later, install the binary again with the same `cargo install` line, then run `claude plugin marketplace update green-chains` and `claude plugin update green-chains@green-chains`.
+To update an existing install, follow [UPDATING.md](UPDATING.md). The repository holds two Rust packages, so `cargo install` needs the package name `green-chains` at the end. To update later, install the binary again with the same `cargo install` line, then run `claude plugin marketplace update green-chains` and `claude plugin update green-chains@green-chains`.
 
 The plugin finds the binary on `PATH` and also in `~/.cargo/bin`, `$CARGO_HOME/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, because Claude Code started from the Dock, Spotlight or an IDE on macOS does not read your shell profile. To use a binary somewhere else, set `GREEN_CHAINS_MCP_BIN` to its full path.
 
