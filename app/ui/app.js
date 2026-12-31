@@ -618,8 +618,49 @@ function heading(text, what) {
 
 function copyBlock(text, what) {
   const wrap = el("div", "notes-wrap");
-  wrap.append(el("div", "notes", text), copyButton(() => text, what));
+  const box = el("div", "notes");
+  box.append(linkify(text));
+  wrap.append(box, copyButton(() => text, what));
   return wrap;
+}
+
+// Free text with every http(s) address turned into a link that opens in
+// the system browser. Built from text nodes, never parsed as HTML, so a
+// note can't inject markup. Punctuation that ends a sentence stays text.
+const URL_RE = /https?:\/\/[^\s<>"'`]+/g;
+
+function splitUrl(raw) {
+  let url = raw;
+  for (;;) {
+    const last = url.slice(-1);
+    if (/[.,;:!?'"]/.test(last)) { url = url.slice(0, -1); continue; }
+    const pair = { ")": "(", "]": "[", "}": "{" }[last];
+    if (pair && url.split(pair).length <= url.split(last).length - 1) { url = url.slice(0, -1); continue; }
+    break;
+  }
+  return url;
+}
+
+function linkify(text) {
+  const frag = document.createDocumentFragment();
+  const s = String(text);
+  let at = 0;
+  for (const m of s.matchAll(URL_RE)) {
+    const url = splitUrl(m[0]);
+    if (url.length <= "https://".length) continue;
+    if (m.index > at) frag.append(document.createTextNode(s.slice(at, m.index)));
+    const a = el("a", "inline-link", url);
+    a.href = url;
+    a.title = "Open " + url;
+    a.rel = "noopener noreferrer";
+    const go = (e) => { e.preventDefault(); if (e.button === 0 || e.button === 1) openUrl(url); };
+    a.addEventListener("click", go);
+    a.addEventListener("auxclick", go);
+    frag.append(a);
+    at = m.index + url.length;
+  }
+  if (at < s.length) frag.append(document.createTextNode(s.slice(at)));
+  return frag;
 }
 
 function drawRefs(body, refs) {
@@ -815,7 +856,7 @@ function demoBoard(includeClosed) {
       bead(3, 3, "Management approval", "waiting", 20, null, {
         people: [{ name: "marta", role: "waiting_on" }],
         refs: [{ id: 1, kind: "pr", url: "https://example.com/pr/42", label: "PR 42", summary: "Bumps the EKS cluster from 1.30 to 1.31" }],
-        notes: "Pinged in Slack twice",
+        notes: "Pinged in Slack twice, ticket https://example.com/browse/OPS-42",
       }),
     ], { waited: "8h", waited_wall: "20h", waiting_on: ["marta"], due_at: new Date(Date.now() + 5 * 3600e3).toISOString(),
          suggested_next_stages: [{ position: 4, key: "apply", name: "Apply to prod" }] }),

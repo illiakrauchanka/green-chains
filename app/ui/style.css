@@ -168,6 +168,8 @@ main { flex: 1; overflow: auto; padding: 18px 20px 30px; min-width: 0; }
 .detail .heading h3 { flex: 1; margin-right: 0; }
 .detail .notes-wrap { display: flex; align-items: flex-start; gap: 8px; }
 .detail .notes-wrap .notes { flex: 1; min-width: 0; }
+.detail .notes .inline-link { color: var(--done); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; cursor: pointer; }
+.detail .notes .inline-link:hover { text-decoration-thickness: 2px; }
 .detail .ref-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .detail .ref-row .ref { margin-bottom: 0; flex: 1; min-width: 0; }
 .detail .actions { display: flex; align-items: center; gap: 8px; margin: -6px 0 14px; color: var(--muted); }
