@@ -2,7 +2,7 @@
 
 Steps for updating Green Chains on a machine where it is already installed. Written so that Claude Code can follow them one by one after `git pull`. Run every command from any folder; none of them needs this checkout.
 
-Current version: **0.10.0** (see `version` in `Cargo.toml`).
+Current version: **0.10.1** (see `version` in `Cargo.toml`).
 
 ## 1. Update the MCP server binary
 
@@ -33,6 +33,11 @@ green-chains-app
 If you use the bundled `Green Chains.app` from `/Applications` instead, rebuild it as the README describes under Desktop app and copy it over the old one.
 
 ## 4. Notes for this version
+
+### 0.10.1
+
+* Only the app changed. Run step 3 (update and start the desktop app). Steps 1 and 2 are optional; nothing in the database or the MCP server changed.
+* My PRs tab: ages are always in days (0d, 30d, 45d), the columns are Age, Status, Repo, PR, Waiting on, every status badge has the same width so the column lines up, the review state sits under the PR title, names in Waiting on are smaller, and the repo feed hides while My PRs is open so the table uses the whole window.
 
 ### 0.10.0
 

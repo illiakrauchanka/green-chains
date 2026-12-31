@@ -318,8 +318,17 @@ tr.beads-row > td { background: var(--panel); padding: 4px 8px 10px 44px; white-
 .badge.slack-link:hover { border-color: #b07ae0; color: #fff; }
 
 /* My PRs tab */
-table.prs td.pr-title { white-space: normal; font-weight: 600; min-width: 260px; }
-table.prs td.pr-age { color: var(--muted); font-variant-numeric: tabular-nums; width: 40px; }
+table.prs td.pr-title { white-space: normal; font-weight: 600; width: 100%; }
+table.prs .pr-tags { display: flex; gap: 6px; margin-top: 4px; font-weight: 400; }
+table.prs td.pr-repo { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+table.prs .pr-wait { width: 120px; max-width: 120px; }
+table.prs td.pr-wait { font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+table.prs .pr-age { width: 48px; text-align: right; }
+table.prs td.pr-age { color: var(--muted); font-variant-numeric: tabular-nums; }
+table.prs .pr-status { width: 84px; }
+/* Same width for every status, so the column lines up. */
+.badge.ci { display: inline-block; box-sizing: border-box; width: 72px; text-align: center; }
+.badge.ci.none { color: var(--muted); }
 table.prs td.pr-age.old { color: var(--wait); font-weight: 600; }
 .badge.review.approved { color: var(--done-hi); border-color: #2c6b3c; }
 .badge.review.waiting { color: var(--wait); border-color: #7a5320; }

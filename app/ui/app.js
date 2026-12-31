@@ -95,6 +95,8 @@ function setTab(tab) {
   $("tab-dashboard").classList.toggle("active", dash);
   $("tab-prs").classList.toggle("active", prs);
   $("prs-view").hidden = !prs;
+  // My PRs takes the whole width, so the repo feed steps aside there.
+  $("feed").hidden = prs;
   $("main").hidden = !threads;
   $("people-view").hidden = !people;
   $("dash-view").hidden = !dash;
@@ -899,14 +901,14 @@ function drawRefs(body, refs) {
 
 // --- my open PRs ----------------------------------------------------------------
 
-// Wall clock age, short: 5h, 3d, 6w.
+// Wall clock age, always in whole days: 0d, 3d, 45d.
 function ageText(iso) {
-  const h = Math.max(0, (Date.now() - new Date(iso).getTime()) / 3600e3);
-  if (h < 24) return `${Math.max(1, Math.round(h))}h`;
-  const d = Math.floor(h / 24);
-  if (d < 28) return `${d}d`;
-  return `${Math.floor(d / 7)}w`;
+  const d = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400e3));
+  return `${d}d`;
 }
+
+// CI state as one short word for the Status column.
+const CI_TEXT = { success: "success", failure: "fail", pending: "pending" };
 
 const REVIEW_TEXT = {
   changes_requested: "changes requested",
@@ -929,7 +931,7 @@ function prsText(d) {
   d.prs.forEach((p, i) => {
     const bits = [`${ageText(p.opened_at)} old`, reviewText(p)];
     if (p.waiting_on.length) bits.push("waiting on " + joinNames(p.waiting_on));
-    if (p.ci) bits.push("CI " + p.ci);
+    if (p.ci) bits.push("CI " + (CI_TEXT[p.ci] || p.ci));
     if (p.draft) bits.push("draft");
     lines.push(`${i + 1}. ${p.title} (${p.repo}#${p.number}): ${bits.join(", ")}`, `   ${p.url}`);
   });
@@ -975,19 +977,21 @@ function renderMyPrs() {
     const tr = el("tr", "person pr-row");
     const days = (Date.now() - new Date(p.opened_at).getTime()) / 86400e3;
     tr.append(el("td", "pr-age" + (days >= 7 ? " old" : ""), ageText(p.opened_at)));
-    const titleTd = el("td", "pr-title");
-    titleTd.append(document.createTextNode(p.title));
-    if (p.draft) titleTd.append(document.createTextNode(" "), el("span", "badge", "draft"));
-    tr.append(titleTd);
-    tr.append(el("td", "muted", `${p.repo.split("/").pop()} #${p.number}`));
-    const revTd = el("td");
-    revTd.append(el("span", "badge review " + p.review_state, reviewText(p)));
-    tr.append(revTd);
-    tr.append(el("td", p.waiting_on.length ? "waits" : "muted", p.waiting_on.length ? joinNames(p.waiting_on) : "nobody"));
-    const ciTd = el("td");
-    if (p.ci) ciTd.append(el("span", "badge ci " + p.ci, p.ci));
-    else ciTd.append(el("span", "muted", "none"));
+    const ciTd = el("td", "pr-status");
+    ciTd.append(el("span", "badge ci " + (p.ci || "none"), p.ci ? (CI_TEXT[p.ci] || p.ci) : "none"));
     tr.append(ciTd);
+    tr.append(el("td", "muted pr-repo", `${p.repo.split("/").pop()} #${p.number}`));
+    // The review state rides along under the title, to keep the table narrow.
+    const titleTd = el("td", "pr-title");
+    titleTd.append(el("div", null, p.title));
+    const tags = el("div", "pr-tags");
+    tags.append(el("span", "badge review " + p.review_state, reviewText(p)));
+    if (p.draft) tags.append(el("span", "badge", "draft"));
+    titleTd.append(tags);
+    tr.append(titleTd);
+    const waitTd = el("td", "pr-wait" + (p.waiting_on.length ? " waits" : " muted"), p.waiting_on.length ? p.waiting_on.join(", ") : "nobody");
+    if (p.waiting_on.length) waitTd.title = p.waiting_on.join(", ");
+    tr.append(waitTd);
     const cpTd = el("td");
     cpTd.append(copyButton(() => p.url, "link"));
     tr.append(cpTd);
