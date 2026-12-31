@@ -97,6 +97,10 @@ Refs are indexed by `(kind, url)`, so before Claude creates a thread it can chec
 
 Graph edges between threads, beyond branching. `kind` is `blocks`, `related` or `duplicates`. A link from a thread to itself is rejected. `blocks` reads as "from blocks to".
 
+### my_pr_sources and my_prs
+
+A snapshot of the user's own open PRs and MRs for the desktop app's My PRs tab, one source row per host (with the login the token belongs to, when it was last fetched and the last error) and one row per open PR or MR. The app replaces a host's rows on every fetch, so there is no history here. Reviewers and approvers are JSON arrays of names; `review_state` is `changes_requested`, `waiting`, `approved` or `none`; `ci` is `success`, `failure`, `pending` or null. The daily fetch hour is `settings.my_prs_poll_hour` (default 11, local clock).
+
 ## The graph
 
 There are two kinds of edge:

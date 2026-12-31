@@ -51,6 +51,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0010_thread_category",
         include_str!("../migrations/0010_thread_category.sql"),
     ),
+    ("0011_my_prs", include_str!("../migrations/0011_my_prs.sql")),
 ];
 
 /// The message the open thread limit triggers raise.

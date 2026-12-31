@@ -17,6 +17,7 @@ struct AppState {
     db_path: PathBuf,
     store: Mutex<Option<Store>>,
     poll_now: Arc<AtomicBool>,
+    my_prs_now: Arc<AtomicBool>,
 }
 
 #[derive(Serialize)]
@@ -96,6 +97,26 @@ fn repo_feed(state: tauri::State<'_, AppState>) -> Result<green_chains::feed::Fe
         *guard = None;
         format!("{e:#}")
     })
+}
+
+/// The My PRs tab: the user's own open PRs and MRs as last fetched.
+#[tauri::command]
+fn my_prs(state: tauri::State<'_, AppState>) -> Result<green_chains::my_prs::MyPrs, String> {
+    let mut guard = state.store.lock().map_err(|e| e.to_string())?;
+    if guard.is_none() {
+        *guard = Some(Store::open(&state.db_path).map_err(|e| format!("{e:#}"))?);
+    }
+    let store = guard.as_ref().expect("store was just set");
+    store.my_prs().map_err(|e| {
+        *guard = None;
+        format!("{e:#}")
+    })
+}
+
+/// Fetch the user's open PRs now instead of waiting for the daily hour.
+#[tauri::command]
+fn poll_my_prs_now(state: tauri::State<'_, AppState>) {
+    state.my_prs_now.store(true, Ordering::SeqCst);
 }
 
 /// Poll every watched repo now instead of waiting for the interval.
@@ -196,12 +217,14 @@ fn main() {
     };
     let poller = poller::Poller::new(db_path.clone());
     let poll_now = poller.poll_now.clone();
+    let my_prs_now = poller.my_prs_now.clone();
     poller.spawn();
     tauri::Builder::default()
         .manage(AppState {
             db_path,
             store: Mutex::new(None),
             poll_now,
+            my_prs_now,
         })
         .invoke_handler(tauri::generate_handler![
             board,
@@ -209,6 +232,8 @@ fn main() {
             dashboard,
             repo_feed,
             poll_repos_now,
+            my_prs,
+            poll_my_prs_now,
             open_url,
             copy_text
         ])

@@ -1,5 +1,6 @@
 //! Polls watched repos on GitHub and GitLab for merges and direct pushes
-//! to the default branch, and stores what it finds. Read only calls. Tokens
+//! to the default branch, and once a day fetches the user's own open PRs
+//! and MRs for the My PRs tab. Read only calls. Tokens
 //! come from the environment or from the gh and glab command line tools,
 //! stay in memory, and are never written to the database or logs.
 
@@ -16,6 +17,7 @@ use green_chains::feed::{
     NewEvent, WatchedRepo, github_commit_event, github_pr_event, gitlab_commit_event,
     gitlab_mr_event,
 };
+use green_chains::my_prs::{NewMyPr, daily_due, github_ci, github_my_pr, gitlab_my_mr};
 use green_chains::store::Store;
 use serde_json::Value;
 
@@ -25,10 +27,14 @@ const FIRST_LOOK_BACK_HOURS: i64 = 24;
 const OVERLAP_MINUTES: i64 = 10;
 /// At most this many commits are checked for a PR or MR per poll.
 const MAX_COMMITS: usize = 30;
+/// At most this many of the user's own open PRs or MRs per host.
+const MAX_MY_PRS: usize = 50;
 
 pub struct Poller {
     db_path: PathBuf,
     pub poll_now: Arc<AtomicBool>,
+    /// Fetch the user's open PRs now instead of waiting for the daily hour.
+    pub my_prs_now: Arc<AtomicBool>,
 }
 
 impl Poller {
@@ -36,6 +42,7 @@ impl Poller {
         Poller {
             db_path,
             poll_now: Arc::new(AtomicBool::new(true)),
+            my_prs_now: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -48,9 +55,15 @@ impl Poller {
                 if let Err(e) = self.tick(force, &mut tokens) {
                     eprintln!("green-chains-app: repo poll: {e:#}");
                 }
+                let force_mine = self.my_prs_now.swap(false, Ordering::SeqCst);
+                if let Err(e) = self.tick_my_prs(force_mine, &mut tokens) {
+                    eprintln!("green-chains-app: my PRs: {e:#}");
+                }
                 for _ in 0..30 {
                     std::thread::sleep(Duration::from_secs(2));
-                    if self.poll_now.load(Ordering::SeqCst) {
+                    if self.poll_now.load(Ordering::SeqCst)
+                        || self.my_prs_now.load(Ordering::SeqCst)
+                    {
                         break;
                     }
                 }
@@ -72,11 +85,7 @@ impl Poller {
                 Some(t) => t - chrono::Duration::minutes(OVERLAP_MINUTES),
                 None => now - chrono::Duration::hours(FIRST_LOOK_BACK_HOURS),
             };
-            let key = format!("{}:{}", repo.host, repo.host_name());
-            let token = tokens
-                .entry(key)
-                .or_insert_with(|| find_token(&repo))
-                .clone();
+            let token = cached_token(tokens, &repo.host, repo.host_name());
             match poll_repo(&repo, token.as_deref(), since) {
                 Ok((branch, events)) => {
                     store.record_events(repo.id, &events)?;
@@ -90,6 +99,67 @@ impl Poller {
         }
         Ok(())
     }
+}
+
+impl Poller {
+    /// Once a day at the set hour (local clock), or now when asked: fetch
+    /// the user's open PRs and MRs on every host that has a token. Hosts
+    /// are github.com plus every host of a watched repo.
+    fn tick_my_prs(&self, force: bool, tokens: &mut HashMap<String, Option<String>>) -> Result<()> {
+        let mut store = Store::open(&self.db_path)?;
+        let mut hosts: Vec<(String, String)> = vec![("github".into(), "https://github.com".into())];
+        for r in store.watched_repos()? {
+            let pair = (r.host.clone(), r.base_url.clone());
+            if !hosts.contains(&pair) {
+                hosts.push(pair);
+            }
+        }
+        // github.com without a token and without a watched repo there is
+        // not one of the user's hosts; leave it out.
+        let watched_github = store
+            .watched_repos()?
+            .iter()
+            .any(|r| r.base_url == "https://github.com");
+        let mut sources = Vec::new();
+        for (host, base) in hosts {
+            let name = base
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .to_string();
+            let token = cached_token(tokens, &host, &name);
+            if token.is_none() && base == "https://github.com" && !watched_github {
+                continue;
+            }
+            sources.push((host, base, token));
+        }
+        let pairs: Vec<(String, String)> = sources
+            .iter()
+            .map(|(h, b, _)| (h.clone(), b.clone()))
+            .collect();
+        let last = store.my_prs_last_polled(&pairs)?.as_deref().and_then(parse);
+        let hour = store.my_prs_poll_hour()?;
+        if !force && !daily_due(last, chrono::Local::now(), hour) {
+            return Ok(());
+        }
+        for (host, base, token) in sources {
+            match fetch_my_prs(&host, &base, token.as_deref()) {
+                Ok((login, prs)) => store.replace_my_prs(&host, &base, &login, &prs)?,
+                Err(e) => store.mark_my_prs_error(&host, &base, &format!("{e:#}"))?,
+            }
+        }
+        Ok(())
+    }
+}
+
+fn cached_token(
+    tokens: &mut HashMap<String, Option<String>>,
+    host: &str,
+    host_name: &str,
+) -> Option<String> {
+    tokens
+        .entry(format!("{host}:{host_name}"))
+        .or_insert_with(|| find_token(host, host_name))
+        .clone()
 }
 
 fn parse(s: &str) -> Option<DateTime<Utc>> {
@@ -116,12 +186,118 @@ fn enc(s: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// My open PRs
+
+/// REST API root for a host's web base.
+fn api_root(host: &str, base: &str) -> String {
+    match (host, base) {
+        ("github", "https://github.com") => "https://api.github.com".into(),
+        ("github", b) => format!("{b}/api/v3"),
+        (_, b) => format!("{b}/api/v4"),
+    }
+}
+
+/// The user's open PRs (GitHub) or MRs (GitLab) on one host, with the
+/// login the token belongs to.
+fn fetch_my_prs(host: &str, base: &str, token: Option<&str>) -> Result<(String, Vec<NewMyPr>)> {
+    if token.is_none() {
+        bail!(
+            "no token, so the API cannot tell who you are ({})",
+            if host == "github" {
+                "set GITHUB_TOKEN or run gh auth login"
+            } else {
+                "set GITLAB_TOKEN or run glab auth login"
+            }
+        );
+    }
+    let c = Client::new(host, token);
+    let api = api_root(host, base);
+    if host == "github" {
+        fetch_my_github(&c, &api)
+    } else {
+        fetch_my_gitlab(&c, &api)
+    }
+}
+
+fn fetch_my_github(c: &Client, api: &str) -> Result<(String, Vec<NewMyPr>)> {
+    let me = c
+        .get(&format!("{api}/user"))?
+        .get("login")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("no login in the user answer"))?
+        .to_string();
+    let q = format!("is:pr is:open archived:false author:{me}");
+    let found = c.get(&format!(
+        "{api}/search/issues?q={}&sort=created&order=asc&per_page={MAX_MY_PRS}",
+        enc(&q)
+    ))?;
+    let mut out = Vec::new();
+    for item in as_list(found.get("items").cloned().unwrap_or(Value::Null)) {
+        let (Some(repo_api), Some(n)) = (
+            item.get("repository_url").and_then(Value::as_str),
+            item.get("number").and_then(Value::as_i64),
+        ) else {
+            continue;
+        };
+        // One failing detail call should not lose the PR itself.
+        let pr = c.get(&format!("{repo_api}/pulls/{n}")).ok();
+        let reviews = c
+            .get(&format!("{repo_api}/pulls/{n}/reviews?per_page=100"))
+            .map(as_list)
+            .unwrap_or_default();
+        let sha = pr
+            .as_ref()
+            .and_then(|p| p.get("head")?.get("sha")?.as_str())
+            .map(String::from);
+        let ci = sha.and_then(|sha| {
+            let runs = c
+                .get(&format!("{repo_api}/commits/{sha}/check-runs?per_page=100"))
+                .ok();
+            let status = c.get(&format!("{repo_api}/commits/{sha}/status")).ok();
+            github_ci(runs.as_ref(), status.as_ref())
+        });
+        if let Some(p) = github_my_pr(&item, pr.as_ref(), &reviews, ci, &me) {
+            out.push(p);
+        }
+    }
+    Ok((me, out))
+}
+
+fn fetch_my_gitlab(c: &Client, api: &str) -> Result<(String, Vec<NewMyPr>)> {
+    let me = c
+        .get(&format!("{api}/user"))?
+        .get("username")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("no username in the user answer"))?
+        .to_string();
+    let mrs = c.get(&format!(
+        "{api}/merge_requests?scope=created_by_me&state=opened&order_by=created_at&sort=asc&per_page={MAX_MY_PRS}"
+    ))?;
+    let mut out = Vec::new();
+    for mr in as_list(mrs) {
+        let (Some(pid), Some(iid)) = (
+            mr.get("project_id").and_then(Value::as_i64),
+            mr.get("iid").and_then(Value::as_i64),
+        ) else {
+            continue;
+        };
+        let url = format!("{api}/projects/{pid}/merge_requests/{iid}");
+        // The single MR has head_pipeline; the list does not.
+        let full = c.get(&url).unwrap_or(mr);
+        let approvals = c.get(&format!("{url}/approvals")).ok();
+        if let Some(p) = gitlab_my_mr(&full, approvals.as_ref()) {
+            out.push(p);
+        }
+    }
+    Ok((me, out))
+}
+
+// ---------------------------------------------------------------------------
 // Tokens
 
 /// A read token for the repo's host: env first, then the gh or glab tool.
 /// None means unauthenticated calls, which work for public repos.
-fn find_token(repo: &WatchedRepo) -> Option<String> {
-    let host = repo.host_name();
+fn find_token(kind: &str, host: &str) -> Option<String> {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     let from_cli = |tool: &str, args: &[&str]| -> Option<String> {
         let bin = find_binary(tool)?;
@@ -132,7 +308,7 @@ fn find_token(repo: &WatchedRepo) -> Option<String> {
         let t = String::from_utf8(out.stdout).ok()?.trim().to_string();
         (!t.is_empty()).then_some(t)
     };
-    if repo.host == "github" {
+    if kind == "github" {
         let env_token = if host == "github.com" {
             env("GITHUB_TOKEN").or_else(|| env("GH_TOKEN"))
         } else {

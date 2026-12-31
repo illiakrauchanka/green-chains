@@ -316,3 +316,15 @@ tr.beads-row > td { background: var(--panel); padding: 4px 8px 10px 44px; white-
 .dash-item .res { font-style: italic; margin-top: 2px; line-height: 1.3; overflow-wrap: anywhere; }
 .badge.slack-link { color: #e9c7ff; border-color: #5b3a7a; cursor: pointer; }
 .badge.slack-link:hover { border-color: #b07ae0; color: #fff; }
+
+/* My PRs tab */
+table.prs td.pr-title { white-space: normal; font-weight: 600; min-width: 260px; }
+table.prs td.pr-age { color: var(--muted); font-variant-numeric: tabular-nums; width: 40px; }
+table.prs td.pr-age.old { color: var(--wait); font-weight: 600; }
+.badge.review.approved { color: var(--done-hi); border-color: #2c6b3c; }
+.badge.review.waiting { color: var(--wait); border-color: #7a5320; }
+.badge.review.changes_requested { color: #ff9a8c; border-color: #7a3027; }
+.badge.ci.success { color: var(--done-hi); border-color: #2c6b3c; }
+.badge.ci.failure { color: #fff; background: #b8382b; border-color: #b8382b; }
+.badge.ci.pending { color: var(--wait); border-color: #7a5320; }
+#prs-status { margin: 6px 0 12px; }

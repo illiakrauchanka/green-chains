@@ -5,6 +5,7 @@ pub mod board;
 pub mod dashboard;
 pub mod feed;
 pub mod hook;
+pub mod my_prs;
 pub mod schedule;
 pub mod server;
 pub mod stats;

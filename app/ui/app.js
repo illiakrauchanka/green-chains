@@ -10,12 +10,13 @@ const state = {
   board: null,
   selected: null, // { thread: id, bead: id or null }
   lastOk: null,
-  tab: ["people", "dashboard"].includes(localStorage.getItem("gc.tab")) ? localStorage.getItem("gc.tab") : "threads",
+  tab: ["people", "dashboard", "prs"].includes(localStorage.getItem("gc.tab")) ? localStorage.getItem("gc.tab") : "threads",
   period: localStorage.getItem("gc.period") || "30",
   stats: null,
   openPerson: null,
   dash: null,
   openArea: null,
+  prs: null,
 };
 
 // --- data -------------------------------------------------------------------
@@ -53,9 +54,18 @@ async function fetchDashboard() {
   return demoDashboard(days);
 }
 
+async function fetchMyPrs() {
+  const tauri = window.__TAURI__;
+  if (tauri && tauri.core) return tauri.core.invoke("my_prs");
+  return demoMyPrs();
+}
+
 async function refresh() {
   try {
-    if (state.tab === "people") {
+    if (state.tab === "prs") {
+      state.prs = await fetchMyPrs();
+      renderMyPrs();
+    } else if (state.tab === "people") {
       state.stats = await fetchStats();
       renderPeople();
     } else if (state.tab === "dashboard") {
@@ -78,16 +88,19 @@ function setTab(tab) {
   localStorage.setItem("gc.tab", tab);
   const people = tab === "people";
   const dash = tab === "dashboard";
-  const threads = !people && !dash;
+  const prs = tab === "prs";
+  const threads = !people && !dash && !prs;
   $("tab-threads").classList.toggle("active", threads);
   $("tab-people").classList.toggle("active", people);
   $("tab-dashboard").classList.toggle("active", dash);
+  $("tab-prs").classList.toggle("active", prs);
+  $("prs-view").hidden = !prs;
   $("main").hidden = !threads;
   $("people-view").hidden = !people;
   $("dash-view").hidden = !dash;
   $("meter").style.visibility = threads ? "visible" : "hidden";
   $("closed-toggle").hidden = !threads;
-  $("period-box").hidden = threads;
+  $("period-box").hidden = threads || prs;
   if (!threads) $("detail").hidden = true;
   refresh();
 }
@@ -884,6 +897,107 @@ function drawRefs(body, refs) {
   }
 }
 
+// --- my open PRs ----------------------------------------------------------------
+
+// Wall clock age, short: 5h, 3d, 6w.
+function ageText(iso) {
+  const h = Math.max(0, (Date.now() - new Date(iso).getTime()) / 3600e3);
+  if (h < 24) return `${Math.max(1, Math.round(h))}h`;
+  const d = Math.floor(h / 24);
+  if (d < 28) return `${d}d`;
+  return `${Math.floor(d / 7)}w`;
+}
+
+const REVIEW_TEXT = {
+  changes_requested: "changes requested",
+  waiting: "in review",
+  approved: "approved",
+  none: "no reviewers",
+};
+
+function reviewText(p) {
+  if (p.changes_by.length) return "changes: " + joinNames(p.changes_by);
+  if (p.approved_by.length) {
+    const n = p.approved_by.length;
+    return `${n} approval${n === 1 ? "" : "s"}`;
+  }
+  return REVIEW_TEXT[p.review_state] || p.review_state;
+}
+
+function prsText(d) {
+  const lines = [`My open PRs (${d.prs.length})`];
+  d.prs.forEach((p, i) => {
+    const bits = [`${ageText(p.opened_at)} old`, reviewText(p)];
+    if (p.waiting_on.length) bits.push("waiting on " + joinNames(p.waiting_on));
+    if (p.ci) bits.push("CI " + p.ci);
+    if (p.draft) bits.push("draft");
+    lines.push(`${i + 1}. ${p.title} (${p.repo}#${p.number}): ${bits.join(", ")}`, `   ${p.url}`);
+  });
+  return lines.join("\n");
+}
+
+function renderMyPrs() {
+  const d = state.prs;
+  if (!d) return;
+  const pad = (n) => String(n).padStart(2, "0");
+  const status = $("prs-status");
+  status.replaceChildren();
+  $("basis").textContent = "Ages: wall clock, from when the PR was opened";
+  if (!d.sources.length) {
+    status.append(el("div", null, `Not fetched yet. It runs every day at ${pad(d.poll_hour)}:00 while the app is open, or press Check now.`));
+  } else {
+    const polled = d.sources.map((s) => s.last_polled_at).filter(Boolean).sort()[0];
+    const who = d.sources.filter((s) => s.login).map((s) => `${s.base_url.replace(/^https?:\/\//, "")} as ${s.login}`);
+    const bits = [];
+    if (who.length) bits.push(who.join(", "));
+    bits.push(polled ? "checked " + ago(polled) : "not checked yet");
+    bits.push(`next check daily at ${pad(d.poll_hour)}:00`);
+    status.append(el("div", null, bits.join(" · ")));
+    for (const s of d.sources) {
+      if (s.last_error) status.append(el("div", "feed-error", `${s.base_url.replace(/^https?:\/\//, "")}: ${s.last_error}`));
+    }
+  }
+  $("prs-title").textContent = `Your open PRs${d.prs.length ? ` (${d.prs.length})` : ""}`;
+  const copyBox = $("prs-copy");
+  copyBox.replaceChildren();
+  if (d.prs.length) copyBox.append(copyButton(() => prsText(d), "list", "Copy list"));
+  const body = $("prs-body");
+  body.replaceChildren();
+  if (!d.prs.length) {
+    const tr = el("tr");
+    const td = el("td", "empty-state", d.sources.length ? "No open PRs or MRs. Nice." : "Nothing fetched yet.");
+    td.colSpan = 7;
+    tr.append(td);
+    body.append(tr);
+    return;
+  }
+  for (const p of d.prs) {
+    const tr = el("tr", "person pr-row");
+    const days = (Date.now() - new Date(p.opened_at).getTime()) / 86400e3;
+    tr.append(el("td", "pr-age" + (days >= 7 ? " old" : ""), ageText(p.opened_at)));
+    const titleTd = el("td", "pr-title");
+    titleTd.append(document.createTextNode(p.title));
+    if (p.draft) titleTd.append(document.createTextNode(" "), el("span", "badge", "draft"));
+    tr.append(titleTd);
+    tr.append(el("td", "muted", `${p.repo.split("/").pop()} #${p.number}`));
+    const revTd = el("td");
+    revTd.append(el("span", "badge review " + p.review_state, reviewText(p)));
+    tr.append(revTd);
+    tr.append(el("td", p.waiting_on.length ? "waits" : "muted", p.waiting_on.length ? joinNames(p.waiting_on) : "nobody"));
+    const ciTd = el("td");
+    if (p.ci) ciTd.append(el("span", "badge ci " + p.ci, p.ci));
+    else ciTd.append(el("span", "muted", "none"));
+    tr.append(ciTd);
+    const cpTd = el("td");
+    cpTd.append(copyButton(() => p.url, "link"));
+    tr.append(cpTd);
+    const opened = new Date(p.opened_at).toLocaleString();
+    tr.title = `${p.repo}#${p.number}\n${p.title}\nOpened ${opened}${p.approved_by.length ? "\nApproved by " + joinNames(p.approved_by) : ""}\n${p.url}`;
+    tr.addEventListener("click", () => openUrl(p.url));
+    body.append(tr);
+  }
+}
+
 // --- clock and wiring -----------------------------------------------------------
 
 function tick() {
@@ -978,6 +1092,13 @@ function start() {
   $("tab-threads").addEventListener("click", () => setTab("threads"));
   $("tab-people").addEventListener("click", () => setTab("people"));
   $("tab-dashboard").addEventListener("click", () => setTab("dashboard"));
+  $("tab-prs").addEventListener("click", () => setTab("prs"));
+  $("prs-poll").addEventListener("click", () => {
+    const tauri = window.__TAURI__;
+    if (tauri && tauri.core) tauri.core.invoke("poll_my_prs_now");
+    $("prs-poll").textContent = "Checking…";
+    setTimeout(() => { $("prs-poll").textContent = "Check now"; refresh(); }, 15000);
+  });
   const period = $("period");
   period.value = state.period;
   period.addEventListener("change", () => {
@@ -1003,6 +1124,26 @@ function start() {
 }
 
 // --- sample data for the browser preview ----------------------------------------
+
+function demoMyPrs() {
+  const at = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+  const pr = (n, repo, title, h, review_state, extra) => Object.assign({
+    host: "github", repo, repo_url: "https://github.com/" + repo, number: n, title,
+    url: `https://github.com/${repo}/pull/${n}`, draft: false, opened_at: at(h), review_state,
+    approved_by: [], changes_by: [], waiting_on: [],
+  }, extra);
+  return Promise.resolve({
+    poll_hour: 11,
+    sources: [{ host: "github", base_url: "https://github.com", login: "you", last_polled_at: at(3) },
+              { host: "gitlab", base_url: "https://gitlab.acme.io", last_polled_at: at(3), last_error: "HTTP 401 (no access: set GITLAB_TOKEN or run glab auth login)" }],
+    prs: [
+      pr(118, "acme/infra", "Rotate RDS certs", 24 * 16, "waiting", { waiting_on: ["dana", "team platform"], ci: "success" }),
+      pr(131, "acme/infra", "Raise HPA max replicas", 24 * 4, "changes_requested", { changes_by: ["alex"], ci: "failure" }),
+      pr(57, "acme/observability", "Alert on vLLM queue depth", 20, "approved", { approved_by: ["olga"], ci: "pending" }),
+      pr(12, "acme/airflow-dags", "Retry policy for MLflow sync", 5, "none", { draft: true }),
+    ],
+  });
+}
 
 function demoFeed() {
   const at = (h) => new Date(Date.now() - h * 3600e3).toISOString();

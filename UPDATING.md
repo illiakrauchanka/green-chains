@@ -2,7 +2,7 @@
 
 Steps for updating Green Chains on a machine where it is already installed. Written so that Claude Code can follow them one by one after `git pull`. Run every command from any folder; none of them needs this checkout.
 
-Current version: **0.9.0** (see `version` in `Cargo.toml`).
+Current version: **0.10.0** (see `version` in `Cargo.toml`).
 
 ## 1. Update the MCP server binary
 
@@ -33,6 +33,18 @@ green-chains-app
 If you use the bundled `Green Chains.app` from `/Applications` instead, rebuild it as the README describes under Desktop app and copy it over the old one.
 
 ## 4. Notes for this version
+
+### 0.10.0
+
+* Do all three steps above. Migration `0011_my_prs` raises the database schema to 11, and an older `green-chains-mcp` refuses a schema 11 database, so update the MCP server binary as well as the app. The plugin itself did not change apart from its version.
+* The app has a My PRs tab: your own open PRs (GitHub) and MRs (GitLab), oldest first, with age, review state, who it waits on and CI. It fetches once a day at 11:00 on the computer's clock while the app runs, on the next start if the app was closed at 11, and right away on the tab's Check now button.
+* It needs a token that knows who you are: `GITHUB_TOKEN` or `gh auth login` for GitHub, `GITLAB_TOKEN` or `glab auth login` for GitLab. Without one the tab shows an error for that host. Check it with `gh auth status` (and `glab auth status` for GitLab).
+* Hosts: github.com, plus the host of every watched repo (for example your company's GitLab). The list is every open PR of yours that the token can see on those hosts, not only in watched repos.
+* To change the hour, for example to 10:00:
+
+  ```sh
+  sqlite3 "$(green-chains-mcp --print-db)" "UPDATE settings SET value = '10' WHERE key = 'my_prs_poll_hour'"
+  ```
 
 ### 0.9.0
 

@@ -17,6 +17,7 @@
       <button class="tab active" id="tab-threads" role="tab">Threads</button>
       <button class="tab" id="tab-people" role="tab">People</button>
       <button class="tab" id="tab-dashboard" role="tab">Dashboard</button>
+      <button class="tab" id="tab-prs" role="tab">My PRs</button>
     </nav>
     <div class="meter" id="meter" title="Open threads against the limit"></div>
     <div class="kills" id="kills"></div>
@@ -76,6 +77,21 @@
         <div class="dash-list" id="dash-progress"></div>
       </section>
     </div>
+  </main>
+
+  <main id="prs-view" hidden>
+    <div class="people-head">
+      <h2 id="prs-title">Your open PRs</h2>
+      <button class="feed-btn" id="prs-poll" title="Fetch your open PRs and MRs now">Check now</button>
+      <span id="prs-copy"></span>
+    </div>
+    <div class="people-note" id="prs-status"></div>
+    <table class="people prs">
+      <thead>
+        <tr><th>Age</th><th>PR</th><th>Repo</th><th>Review</th><th>Waiting on</th><th>CI</th><th></th></tr>
+      </thead>
+      <tbody id="prs-body"></tbody>
+    </table>
   </main>
 
   <main id="main">
