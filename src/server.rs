@@ -223,6 +223,30 @@ pub struct ThreadIdArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct RepoArgs {
+    /// The repo: a web link (https://github.com/org/repo,
+    /// https://gitlab.example.com/group/project) or owner/name for github.com.
+    pub repo: String,
+    /// github or gitlab. Needed only for a self hosted GitLab whose address
+    /// does not say gitlab, or a bare group/project on gitlab.com.
+    #[serde(default)]
+    pub host: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RepoFeedArgs {
+    /// How many of the latest merges and pushes to return, 30 by default.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PollMinutesArgs {
+    /// Minutes between polls of each watched repo, 5 to 1440.
+    pub minutes: i64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct SearchThreadsArgs {
     /// A few words of the title, any case.
     pub query: String,
@@ -465,6 +489,38 @@ impl GreenChains {
         Parameters(a): Parameters<FindByRefArgs>,
     ) -> Result<String, String> {
         self.with_store(|s| s.find_by_ref(&a.url))
+    }
+
+    #[tool(
+        description = "Watch a GitHub or GitLab repo in the repo feed: the desktop app polls \
+        it for merged PRs or MRs and direct pushes to the default branch, and flags \
+        self merges. Use when the user names repos to follow."
+    )]
+    async fn watch_repo(&self, Parameters(a): Parameters<RepoArgs>) -> Result<String, String> {
+        self.with_store(|s| s.watch_repo(&a.repo, a.host.as_deref()))
+    }
+
+    #[tool(description = "Stop watching a repo in the repo feed and forget what was seen there.")]
+    async fn unwatch_repo(&self, Parameters(a): Parameters<RepoArgs>) -> Result<String, String> {
+        self.with_store(|s| s.unwatch_repo(&a.repo, a.host.as_deref()))
+    }
+
+    #[tool(
+        description = "The repo feed: watched repos with their last poll and error, and the \
+        latest merges and direct pushes, oldest first, with author, who merged and a \
+        self_merged flag. The desktop app fills it while it runs. Use for \"what got \
+        merged overnight\"."
+    )]
+    async fn repo_feed(&self, Parameters(a): Parameters<RepoFeedArgs>) -> Result<String, String> {
+        self.with_store(|s| s.repo_feed(a.limit.unwrap_or(30).clamp(1, 200)))
+    }
+
+    #[tool(description = "Change how often the desktop app polls watched repos, in minutes.")]
+    async fn set_repo_poll_minutes(
+        &self,
+        Parameters(a): Parameters<PollMinutesArgs>,
+    ) -> Result<String, String> {
+        self.with_store(|s| s.set_poll_minutes(a.minutes))
     }
 
     #[tool(

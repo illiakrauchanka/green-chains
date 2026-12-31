@@ -646,6 +646,80 @@ function tick() {
   u.textContent = s < 2 ? "updated just now" : `updated ${s}s ago`;
 }
 
+// --- repo feed ----------------------------------------------------------------
+
+const feedState = { seen: new Set(), first: true, data: null };
+
+async function fetchFeed() {
+  const tauri = window.__TAURI__;
+  if (tauri && tauri.core) return tauri.core.invoke("repo_feed");
+  return demoFeed();
+}
+
+async function refreshFeed() {
+  try {
+    feedState.data = await fetchFeed();
+    renderFeed();
+  } catch (e) {
+    $("feed-status").textContent = "Could not read the feed: " + (e && e.message ? e.message : String(e));
+  }
+}
+
+function ago(iso) {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 90) return "just now";
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.round(m / 60);
+  if (h < 36) return `${h}h ago`;
+  return `${Math.round(h / 24)}d ago`;
+}
+
+function renderFeed() {
+  const f = feedState.data;
+  if (!f) return;
+  const list = $("feed-list");
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  const status = $("feed-status");
+  status.replaceChildren();
+  if (!f.repos.length) {
+    status.append(el("div", "feed-empty", 'No repos yet. Tell Claude Code, for example: "Watch https://github.com/org/repo in Green Chains".'));
+  } else {
+    const polled = f.repos.map((r) => r.last_polled_at).filter(Boolean).sort().pop();
+    status.append(el("div", "muted", `${f.repos.length} repo${f.repos.length === 1 ? "" : "s"} · every ${f.poll_minutes} min${polled ? " · checked " + ago(polled) : " · not checked yet"}`));
+    for (const r of f.repos) {
+      if (r.last_error) status.append(el("div", "feed-error", `${r.path}: ${r.last_error}`));
+    }
+  }
+  list.replaceChildren();
+  for (const e of f.events) {
+    const item = el("div", "feed-item");
+    if (!feedState.first && !feedState.seen.has(e.id)) item.classList.add("fresh");
+    feedState.seen.add(e.id);
+    const top = el("div", "feed-top");
+    top.append(el("span", "feed-repo", e.repo.split("/").pop()), el("span", "feed-time", ago(e.happened_at)));
+    item.append(top);
+    item.append(el("div", "feed-title", e.title));
+    const who = el("div", "feed-who");
+    if (e.kind === "push") {
+      who.append(el("span", "badge self", "direct push"), document.createTextNode(" " + (e.author || "someone")));
+    } else {
+      who.append(document.createTextNode(e.author || "?"));
+      if (e.merged_by && e.merged_by !== e.author) who.append(document.createTextNode(" → merged by " + e.merged_by));
+      if (e.self_merged) who.append(el("span", "badge self", "self-merged"));
+    }
+    const cp = copyButton(() => e.url, "link");
+    cp.classList.add("feed-copy");
+    who.append(cp);
+    item.append(who);
+    item.title = `${e.repo}\n${e.title}\n${e.url}`;
+    item.addEventListener("click", () => openUrl(e.url));
+    list.append(item);
+  }
+  feedState.first = false;
+  if (nearBottom) list.scrollTop = list.scrollHeight;
+}
+
 function start() {
   const box = $("show-closed");
   box.checked = state.includeClosed;
@@ -663,6 +737,14 @@ function start() {
     localStorage.setItem("gc.period", period.value);
     refresh();
   });
+  $("feed-poll").addEventListener("click", () => {
+    const tauri = window.__TAURI__;
+    if (tauri && tauri.core) tauri.core.invoke("poll_repos_now");
+    $("feed-poll").textContent = "Checking…";
+    setTimeout(() => { $("feed-poll").textContent = "Check now"; refreshFeed(); }, 8000);
+  });
+  refreshFeed();
+  setInterval(() => { if (!document.hidden) refreshFeed(); }, 10000);
   $("detail-close").addEventListener("click", () => { state.selected = null; render(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && state.selected) { state.selected = null; render(); }
@@ -673,6 +755,25 @@ function start() {
 }
 
 // --- sample data for the browser preview ----------------------------------------
+
+function demoFeed() {
+  const at = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+  const ev = (id, repo, kind, title, author, by, h) => ({
+    id, repo, repo_url: "https://github.com/" + repo, host: "github", kind, title, author, merged_by: by,
+    self_merged: kind === "push" || author === by, url: "https://github.com/" + repo + "/pull/" + id, happened_at: at(h),
+  });
+  return Promise.resolve({
+    poll_minutes: 30,
+    repos: [{ id: 1, host: "github", base_url: "https://github.com", path: "acme/infra", last_polled_at: at(0.2) },
+            { id: 2, host: "gitlab", base_url: "https://gitlab.acme.io", path: "platform/terraform", last_polled_at: at(0.2), last_error: "HTTP 401 (no access: set GITLAB_TOKEN or run glab auth login)" }],
+    events: [
+      ev(1, "acme/infra", "merge", "Bump EKS to 1.31", "alex", "dana", 14),
+      ev(2, "acme/infra", "merge", "Raise HPA max replicas", "max", "max", 9),
+      ev(3, "acme/observability", "push", "Hotfix alert threshold", "olga", "olga", 3),
+      ev(4, "acme/infra", "merge", "Rotate RDS certs", "dana", "alex", 1),
+    ],
+  });
+}
 
 function demoStats(days) {
   const w = (tt, bt, h, open) => ({

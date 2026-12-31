@@ -21,11 +21,11 @@ fn migrations_apply_once_and_are_idempotent() {
     let dir = std::env::temp_dir().join(format!("gc-test-{}", std::process::id()));
     let path = dir.join("nested").join("gc.db");
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 8);
+    assert_eq!(s.schema_version().unwrap(), 9);
     assert_eq!(s.limit().unwrap(), Some(7));
     drop(s);
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 8);
+    assert_eq!(s.schema_version().unwrap(), 9);
     assert_eq!(s.thread_types().unwrap().len(), 4);
     std::fs::remove_dir_all(dir).unwrap();
 }

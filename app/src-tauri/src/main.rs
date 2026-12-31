@@ -4,8 +4,11 @@
 // No console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod poller;
+
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use green_chains::{board::Board, resolve_db_path, store::Store};
 use serde::Serialize;
@@ -13,6 +16,7 @@ use serde::Serialize;
 struct AppState {
     db_path: PathBuf,
     store: Mutex<Option<Store>>,
+    poll_now: Arc<AtomicBool>,
 }
 
 #[derive(Serialize)]
@@ -60,6 +64,26 @@ fn wait_stats(
         *guard = None;
         format!("{e:#}")
     })
+}
+
+/// The repo feed column: watched repos and the latest merges and pushes.
+#[tauri::command]
+fn repo_feed(state: tauri::State<'_, AppState>) -> Result<green_chains::feed::Feed, String> {
+    let mut guard = state.store.lock().map_err(|e| e.to_string())?;
+    if guard.is_none() {
+        *guard = Some(Store::open(&state.db_path).map_err(|e| format!("{e:#}"))?);
+    }
+    let store = guard.as_ref().expect("store was just set");
+    store.repo_feed(60).map_err(|e| {
+        *guard = None;
+        format!("{e:#}")
+    })
+}
+
+/// Poll every watched repo now instead of waiting for the interval.
+#[tauri::command]
+fn poll_repos_now(state: tauri::State<'_, AppState>) {
+    state.poll_now.store(true, Ordering::SeqCst);
 }
 
 /// Open a ref (PR, ticket, Slack link) in the default browser. Only http
@@ -152,13 +176,22 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let poller = poller::Poller::new(db_path.clone());
+    let poll_now = poller.poll_now.clone();
+    poller.spawn();
     tauri::Builder::default()
         .manage(AppState {
             db_path,
             store: Mutex::new(None),
+            poll_now,
         })
         .invoke_handler(tauri::generate_handler![
-            board, wait_stats, open_url, copy_text
+            board,
+            wait_stats,
+            repo_feed,
+            poll_repos_now,
+            open_url,
+            copy_text
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Green Chains app");

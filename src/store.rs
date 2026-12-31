@@ -43,6 +43,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0008_thread_due",
         include_str!("../migrations/0008_thread_due.sql"),
     ),
+    (
+        "0009_repo_feed",
+        include_str!("../migrations/0009_repo_feed.sql"),
+    ),
 ];
 
 /// The message the open thread limit triggers raise.
@@ -475,9 +479,13 @@ impl Store {
         Ok(())
     }
 
-    /// The connection, for read only queries elsewhere in the crate.
+    /// The connection, for other modules of the crate.
     pub(crate) fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    pub(crate) fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
     }
 
     pub fn schema_version(&self) -> Result<i64> {
