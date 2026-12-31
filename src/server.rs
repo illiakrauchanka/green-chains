@@ -28,6 +28,10 @@ add_bead, which closes the current bead as done and starts the next one.
 * The task is blocked on someone: update_bead with status waiting and waiting_on.
 * The task is finished or no longer needed: finish_thread with done or dropped \
 and a resolution, one short sentence on how it ended.
+* The user talks about a thread that already exists, open or closed: find it \
+(search_threads, find_thread_by_ref) and change that thread. To add or fix the \
+resolution of a closed thread use set_resolution. Never open a new thread to \
+record something about an existing one.
 
 Keep every text you write short, like a thesis: one line, under about 10 \
 words, no lists, no filler. This holds for resolutions, PR summaries and \
@@ -198,6 +202,27 @@ pub struct FinishThreadArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ThreadIdArgs {
     pub thread_id: i64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SearchThreadsArgs {
+    /// A few words of the title, any case.
+    pub query: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetResolutionArgs {
+    pub thread_id: i64,
+    /// How the thread ended, as a thesis: one short line, at most 120
+    /// characters, for example "Resolved by product team without me".
+    pub resolution: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeleteThreadArgs {
+    pub thread_id: i64,
+    /// The thread's exact title, as a check that the id is the right one.
+    pub confirm_title: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -421,6 +446,43 @@ impl GreenChains {
         Parameters(a): Parameters<FindByRefArgs>,
     ) -> Result<String, String> {
         self.with_store(|s| s.find_by_ref(&a.url))
+    }
+
+    #[tool(
+        description = "Find threads, open or closed, whose title contains a few words. Use it \
+        before changing a thread the user names, so you update that thread instead of opening \
+        a new one."
+    )]
+    async fn search_threads(
+        &self,
+        Parameters(a): Parameters<SearchThreadsArgs>,
+    ) -> Result<String, String> {
+        self.with_store(|s| s.search_threads(&a.query))
+    }
+
+    #[tool(
+        description = "Set or change the resolution of a thread that is already closed (done \
+        or dropped). To add a resolution to an existing thread, always use this on that \
+        thread; never open a new thread for it."
+    )]
+    async fn set_resolution(
+        &self,
+        Parameters(a): Parameters<SetResolutionArgs>,
+    ) -> Result<String, String> {
+        self.with_store(|s| s.set_resolution(a.thread_id, &a.resolution))
+    }
+
+    #[tool(
+        description = "Delete a thread with all its beads, refs and links. This cannot be \
+        undone. Only call it when the user asked to delete that thread, for example a \
+        duplicate, and you have shown them which one (title, status, how long it took) and \
+        they agreed. Pass the exact title as confirm_title."
+    )]
+    async fn delete_thread(
+        &self,
+        Parameters(a): Parameters<DeleteThreadArgs>,
+    ) -> Result<String, String> {
+        self.with_store(|s| s.delete_thread(a.thread_id, &a.confirm_title))
     }
 
     #[tool(

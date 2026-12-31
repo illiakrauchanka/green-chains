@@ -1081,6 +1081,75 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Threads whose title contains `query`, any case, open and closed,
+    /// newest first. Used to find an existing thread before changing it.
+    pub fn search_threads(&self, query: &str) -> Result<Vec<ThreadSummary>> {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            bail!("give a few words of the thread title to search for");
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id, t.title, tt.key, t.source, t.status FROM threads t
+             LEFT JOIN thread_types tt ON tt.id = t.thread_type_id
+             ORDER BY t.id DESC",
+        )?;
+        // Filtered here, because SQLite LIKE ignores case for ASCII only.
+        Ok(stmt
+            .query_map([], summary_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|t| t.title.to_lowercase().contains(&needle))
+            .collect())
+    }
+
+    /// Set or change the resolution of a closed thread.
+    pub fn set_resolution(&mut self, thread_id: i64, resolution: &str) -> Result<ThreadOut> {
+        let resolution = resolution.trim();
+        if resolution.is_empty() {
+            bail!("the resolution must not be empty");
+        }
+        check_short("resolution", resolution, MAX_SHORT)?;
+        self.write(|tx| {
+            let current = thread_status(tx, thread_id)?;
+            if current == "open" {
+                bail!(
+                    "thread {thread_id} is still open; close it with finish_thread and a resolution"
+                );
+            }
+            tx.execute(
+                "UPDATE threads SET resolution = ?2, updated_at = ?3 WHERE id = ?1",
+                params![thread_id, resolution, now()],
+            )?;
+            Ok(())
+        })?;
+        self.show_thread(thread_id)
+    }
+
+    /// Delete a thread with its beads, refs and links. `confirm_title` must
+    /// equal the thread's title, so a wrong id cannot delete the wrong thread.
+    /// Threads that branched off its beads stay, without a parent.
+    pub fn delete_thread(&mut self, thread_id: i64, confirm_title: &str) -> Result<ThreadSummary> {
+        self.write(|tx| {
+            let summary = tx
+                .query_row(
+                    "SELECT t.id, t.title, tt.key, t.source, t.status FROM threads t
+                     LEFT JOIN thread_types tt ON tt.id = t.thread_type_id WHERE t.id = ?1",
+                    [thread_id],
+                    summary_row,
+                )
+                .optional()?
+                .ok_or_else(|| anyhow!("thread {thread_id} does not exist"))?;
+            if summary.title.trim() != confirm_title.trim() {
+                bail!(
+                    "confirm_title does not match: thread {thread_id} is titled \"{}\"",
+                    summary.title
+                );
+            }
+            tx.execute("DELETE FROM threads WHERE id = ?1", [thread_id])?;
+            Ok(summary)
+        })
+    }
+
     pub fn thread_types(&self) -> Result<Vec<ThreadTypeOut>> {
         let mut stmt = self
             .conn

@@ -40,6 +40,8 @@ const WRITE_TOOLS: &[&str] = &[
     "close_bead",
     "finish_thread",
     "reopen_thread",
+    "set_resolution",
+    "delete_thread",
 ];
 
 const MAX_CONTEXT: usize = 4000;

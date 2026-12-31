@@ -467,3 +467,86 @@ fn long_texts_are_refused_so_they_stay_short() {
     s.finish_thread(t.id, "done", "Resolved by product team without me")
         .unwrap();
 }
+
+#[test]
+fn resolution_can_be_set_later_on_the_same_closed_thread() {
+    let mut s = Store::open_in_memory().unwrap();
+    let t = s
+        .open_thread(thread("Прадукт: не хапае адной кнопкі"))
+        .unwrap();
+    assert!(
+        s.set_resolution(t.id, "too early").is_err(),
+        "an open thread closes with finish_thread"
+    );
+    s.finish_thread(t.id, "done", "Shipped").unwrap();
+    let t2 = s
+        .set_resolution(t.id, "Прадукт вырашыў сам, без мяне")
+        .unwrap();
+    assert_eq!(t2.id, t.id);
+    assert_eq!(
+        t2.resolution.as_deref(),
+        Some("Прадукт вырашыў сам, без мяне")
+    );
+    assert!(s.set_resolution(t.id, &"x".repeat(121)).is_err());
+    assert!(s.set_resolution(t.id, "  ").is_err());
+    // No second thread was made.
+    assert_eq!(s.search_threads("кнопкі").unwrap().len(), 1);
+}
+
+#[test]
+fn search_finds_open_and_closed_threads_by_title_in_any_case() {
+    let mut s = Store::open_in_memory().unwrap();
+    let a = s
+        .open_thread(thread("Прадукт: не хапае адной кнопкі"))
+        .unwrap();
+    s.open_thread(thread("Bump EKS")).unwrap();
+    s.finish_thread(a.id, "done", "Shipped").unwrap();
+    let found = s.search_threads("ПРАДУКТ").unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, a.id);
+    assert_eq!(found[0].status, "done");
+    assert_eq!(s.search_threads("eks").unwrap().len(), 1);
+    assert!(s.search_threads(" ").is_err());
+}
+
+#[test]
+fn delete_needs_the_exact_title_and_removes_everything() {
+    let mut s = Store::open_in_memory().unwrap();
+    let keep = s.open_thread(thread("Duplicate")).unwrap();
+    let dup = s.open_thread(thread("Duplicate")).unwrap();
+    s.add_bead(
+        dup.id,
+        NewBead {
+            title: Some("Clarify".into()),
+            refs: vec![RefInput {
+                kind: "ticket".into(),
+                url: "https://jira.example/X-1".into(),
+                label: None,
+                summary: None,
+            }],
+            ..Default::default()
+        },
+        true,
+        None,
+    )
+    .unwrap();
+    assert!(s.delete_thread(dup.id, "Something else").is_err());
+    assert_eq!(
+        s.list_open().unwrap().open,
+        2,
+        "nothing deleted on a mismatch"
+    );
+    let gone = s.delete_thread(dup.id, " Duplicate ").unwrap();
+    assert_eq!(gone.id, dup.id);
+    assert!(s.show_thread(dup.id).is_err());
+    assert!(
+        s.find_by_ref("https://jira.example/X-1")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(s.show_thread(keep.id).unwrap().title, "Duplicate");
+    assert!(
+        s.delete_thread(dup.id, "Duplicate").is_err(),
+        "already gone"
+    );
+}

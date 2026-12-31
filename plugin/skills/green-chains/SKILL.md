@@ -13,6 +13,13 @@ The user does most of their work through Claude and will not log stages by hand,
 
 Every text you write into Green Chains is a thesis: one line, under about 10 words, no list, no filler, no explanation of how you got there. That covers resolutions, PR summaries, notes and titles. The user reads these at a glance. Good: "Resolved by product team without me". Too long: "The ticket was resolved by the product team while I was not involved, so there is nothing more to do here." The server refuses a resolution or summary over 120 characters and a note over 200.
 
+## Existing threads
+
+When the user talks about a thread that already exists, open or closed, find it with `search_threads` (a few words of the title) or `find_thread_by_ref`, and change that thread. Never open a new thread to record something about an existing one.
+
+* To add or fix the resolution of a closed thread: `set_resolution` on that thread.
+* To remove a duplicate or a mistake: show the user which thread (title, status, how long it took), and only after they agree call `delete_thread` with its exact title as `confirm_title`.
+
 ## When to open a thread
 
 Open a thread when a piece of work starts that could stall or take more than one sitting:

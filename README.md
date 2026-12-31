@@ -55,7 +55,7 @@ The plugin finds the binary on `PATH` and also in `~/.cargo/bin`, `$CARGO_HOME/b
 
 | Part | What it does |
 | --- | --- |
-| MCP server | The thirteen tools listed below, as `mcp__plugin_green-chains_green-chains__*` |
+| MCP server | The sixteen tools listed below, as `mcp__plugin_green-chains_green-chains__*` |
 | Session start hook | Tells Claude which threads are open, where each one stopped and who it waits on, and lists commits or PRs from earlier sessions that never made it onto a thread |
 | Prompt hook | When a prompt contains a PR, MR, Slack, Jira, Wiz, CVE or issue link, tells Claude whether a thread already has it |
 | Bash hook | After `git commit`, `git push`, `gh pr create` or `merge`, `glab mr create` or `merge`, `terraform`, `tofu` or `terragrunt` `apply` or `destroy`, `helm upgrade` or `install` and `kubectl apply`, tells Claude what ran, in which repo and branch, with the PR or MR link, and which thread already carries that link |
@@ -103,6 +103,9 @@ The database lives at `~/.green-chains/green-chains.db` and is created on first 
 | `list_thread_types` | The thread types and the stages each one usually has. |
 | `get_work_schedule` | The working hours that durations are counted in. |
 | `set_work_schedule` | Changes the time zone, working days, start or end of the working day, or turns working hours off. |
+| `search_threads` | Finds open or closed threads by a few words of the title, so Claude changes the right thread instead of opening a new one. |
+| `set_resolution` | Sets or changes the resolution of a closed thread. |
+| `delete_thread` | Deletes a thread, for example a duplicate. Needs the exact title as a check, and Claude asks you first. |
 | `people_wait_stats` | Who your beads waited on: per person the number of waits, total, average and longest wait in working time, and open waits now. Optional `days`. |
 
 ### Short texts

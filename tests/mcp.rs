@@ -41,6 +41,9 @@ async fn tools_work_over_mcp() -> anyhow::Result<()> {
         "get_work_schedule",
         "set_work_schedule",
         "people_wait_stats",
+        "search_threads",
+        "set_resolution",
+        "delete_thread",
     ] {
         assert!(
             names.contains(&expected.to_string()),
