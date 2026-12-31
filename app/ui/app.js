@@ -52,6 +52,143 @@ function showError(e) {
   box.hidden = false;
 }
 
+// --- copying -----------------------------------------------------------------
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return;
+  } catch (_) {
+    // Fall through to the app's own clipboard command.
+  }
+  const tauri = window.__TAURI__;
+  if (tauri && tauri.core) return tauri.core.invoke("copy_text", { text });
+  throw new Error("clipboard is not available");
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+// The usual copy icon, two overlapping squares, and a check mark.
+function icon(kind) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("aria-hidden", "true");
+  const shapes = kind === "check"
+    ? [["path", { d: "M3 8.5l3 3 7-7" }]]
+    : [["rect", { x: "5.5", y: "5.5", width: "8", height: "8", rx: "1.5" }],
+       ["path", { d: "M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5" }]];
+  for (const [tag, attrs] of shapes) {
+    const n = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    n.setAttribute("fill", "none");
+    n.setAttribute("stroke", "currentColor");
+    n.setAttribute("stroke-width", "1.5");
+    n.setAttribute("stroke-linecap", "round");
+    n.setAttribute("stroke-linejoin", "round");
+    svg.append(n);
+  }
+  return svg;
+}
+
+// A small button that copies `getText()` and shows "Copied" for a moment.
+// Clicks do not reach the card or bead behind it.
+function copyButton(getText, what, label) {
+  const b = el("button", "copy");
+  b.type = "button";
+  b.title = "Copy " + what;
+  b.setAttribute("aria-label", "Copy " + what);
+  const show = (kind) => {
+    b.replaceChildren(icon(kind));
+    if (label) b.append(el("span", null, kind === "check" ? "Copied" : label));
+  };
+  if (label) b.classList.add("wide");
+  show("copy");
+  b.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    try {
+      await copyText(getText());
+      show("check");
+      b.classList.add("done");
+      b.title = "Copied";
+    } catch (err) {
+      b.classList.add("failed");
+      b.title = "Could not copy: " + (err && err.message ? err.message : String(err));
+    }
+    setTimeout(() => {
+      show("copy");
+      b.classList.remove("done", "failed");
+      b.title = "Copy " + what;
+    }, 1400);
+  });
+  return b;
+}
+
+// Links of these kinds, from the bead first, then from its thread.
+function linksOf(t, bead, kinds) {
+  const all = [...(bead.refs || []), ...(t.refs || [])].filter((r) => kinds.includes(r.kind));
+  const seen = new Set();
+  return all.filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)));
+}
+
+function joinNames(names) {
+  if (names.length <= 1) return names.join("");
+  return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+}
+
+// A ready message for whoever the bead waits on, for example
+//   Hi Alex, could you please review and approve my PR: Bumps the EKS
+//   cluster from 1.30 to 1.31.
+//   PR: https://...
+//   Ticket: https://...
+// The one sentence comes from the PR or MR link's summary, which Claude
+// writes from the diff; without one the thread title stands in.
+function requestMessage(t, bead) {
+  const who = waitingOn(bead).map((n) => n.replace(/^@/, ""));
+  const prs = linksOf(t, bead, ["pr", "mr"]);
+  const tickets = linksOf(t, bead, ["ticket"]);
+  const stage = (bead.title || "").toLowerCase();
+  const onlyMr = prs.length && prs.every((r) => r.kind === "mr");
+  const thing = prs.length ? (onlyMr ? "my MR" : "my PR") : null;
+  let ask;
+  if (/approv/.test(stage)) ask = thing ? `review and approve ${thing}` : "approve";
+  else if (/review/.test(stage)) ask = thing ? `review ${thing}` : "review";
+  else ask = thing ? `take a look at ${thing}` : `help with ${bead.title}`;
+  const summary = (prs.find((r) => r.summary) || {}).summary;
+  const what = (summary || t.title).trim().replace(/[.!?]+$/, "");
+  const lines = [`Hi${who.length ? " " + joinNames(who) : ""}, could you please ${ask}: ${what}.`];
+  for (const r of prs) lines.push(`${r.kind === "mr" ? "MR" : "PR"}: ${r.url}`);
+  for (const r of tickets) lines.push(`Ticket: ${r.url}`);
+  lines.push("Thanks!");
+  return lines.join("\n");
+}
+
+function needsRequest(bead) {
+  return bead.status === "waiting" || ((bead.status === "active") && waitingOn(bead).length > 0);
+}
+
+// A plain text summary of a thread, for pasting into Slack or a ticket.
+function threadSummary(t) {
+  const lines = [t.title];
+  const head = [t.thread_type, t.status !== "open" ? t.status : null].filter(Boolean).join(", ");
+  if (head) lines[0] += ` (${head})`;
+  if (t.status === "open" && t.waited) {
+    const who = t.waiting_on && t.waiting_on.length ? `, waiting on ${t.waiting_on.join(", ")}` : "";
+    lines.push(`Current stage waited ${t.waited} working, ${t.waited_wall} wall${who}`);
+  }
+  const mark = { done: "[x]", skipped: "[~]", active: "[>]", waiting: "[…]" };
+  for (const b of t.beads || []) {
+    const who = waitingOn(b);
+    const tail = b.status === "waiting" && who.length ? `, waits on ${who.join(", ")}` : "";
+    lines.push(`${mark[b.status] || "[ ]"} ${b.title}: ${b.duration} working, ${b.duration_wall} wall${tail}`);
+    for (const r of b.refs || []) lines.push(`    ${r.label ? r.label + " " : ""}${r.url}`);
+  }
+  for (const r of t.refs || []) lines.push(`${r.label ? r.label + " " : ""}${r.url}`);
+  return lines.join("\n");
+}
+
 // --- helpers ----------------------------------------------------------------
 
 function el(tag, cls, text) {
@@ -141,7 +278,9 @@ function drawStrand(t, overLimit) {
 
   const card = el("button", "card");
   if (isSelected(t.id, null)) card.classList.add("selected");
-  card.append(el("div", "title", t.title));
+  const titleRow = el("div", "title-row");
+  titleRow.append(el("div", "title", t.title), copyButton(() => t.title, "title"));
+  card.append(titleRow);
   const meta = el("div", "meta");
   if (t.thread_type) meta.append(el("span", "badge " + t.thread_type, t.thread_type));
   if (t.status !== "open") meta.append(el("span", "badge " + t.status, t.status));
@@ -175,7 +314,8 @@ function drawStrand(t, overLimit) {
 }
 
 function drawBead(t, b) {
-  const row = el("button", "bead-row");
+  const row = el("div", "bead-row");
+  row.tabIndex = 0;
   if (isSelected(t.id, b.id)) row.classList.add("selected");
   row.append(el("span", "bead " + b.status));
   const txt = el("div", "bead-text");
@@ -184,6 +324,12 @@ function drawBead(t, b) {
   const line = b.status === "waiting" && who.length ? `${timeText(b)} · waits on ${who.join(", ")}` : timeText(b);
   txt.append(el("div", "time", line));
   row.append(txt);
+  if (needsRequest(b)) {
+    const who = waitingOn(b);
+    const q = copyButton(() => requestMessage(t, b), "request" + (who.length ? " to " + joinNames(who) : ""));
+    q.classList.add("row-copy");
+    row.append(q);
+  }
   const tip = [b.title, `${b.status}, ${b.duration} working, ${b.duration_wall} wall`];
   if (b.notes) tip.push(b.notes);
   if (b.refs && b.refs.length) tip.push(b.refs.map((r) => r.label || r.url).join("\n"));
@@ -217,7 +363,7 @@ function renderDetail() {
   const row = (k, v) => { if (v) dl.append(el("dt", null, k), el("dd", null, v)); };
 
   if (bead) {
-    body.append(el("h3", null, bead.title), el("div", "sub", `Bead ${bead.position} of ${t.title}`));
+    body.append(heading(bead.title, "bead title"), el("div", "sub", `Bead ${bead.position} of ${t.title}`));
     row("Status", bead.status);
     row("Working time", bead.duration);
     row("Wall time", bead.duration_wall);
@@ -226,16 +372,25 @@ function renderDetail() {
     row("Stage", bead.stage_key);
     row("Written by", bead.created_by);
     body.append(dl);
+    if (needsRequest(bead) && t.status === "open") {
+      const who = waitingOn(bead);
+      const msg = requestMessage(t, bead);
+      body.append(el("h4", null, who.length ? `Request to ${joinNames(who)}` : "Request"));
+      body.append(copyBlock(msg, "request"));
+    }
     if (bead.people && bead.people.length) {
       body.append(el("h4", null, "People"));
       const ppl = el("div");
       for (const p of bead.people) ppl.append(el("span", "badge person", `${p.name} · ${p.role.replace("_", " ")}`));
       body.append(ppl);
     }
-    if (bead.notes) body.append(el("h4", null, "Notes"), el("div", "notes", bead.notes));
+    if (bead.notes) body.append(el("h4", null, "Notes"), copyBlock(bead.notes, "notes"));
     drawRefs(body, bead.refs);
   } else {
-    body.append(el("h3", null, t.title), el("div", "sub", `Thread ${t.id}`));
+    body.append(heading(t.title, "thread title"), el("div", "sub", `Thread ${t.id}`));
+    const sum = el("div", "actions");
+    sum.append(copyButton(() => threadSummary(t), "summary", "Copy summary"));
+    body.append(sum);
     row("Type", t.thread_type);
     row("Source", t.source);
     row("Status", t.status);
@@ -249,7 +404,7 @@ function renderDetail() {
     const cur = currentBead(t);
     row("Current bead", cur ? cur.title : null);
     body.append(dl);
-    if (t.description) body.append(el("h4", null, "Description"), el("div", "notes", t.description));
+    if (t.description) body.append(el("h4", null, "Description"), copyBlock(t.description, "description"));
     drawRefs(body, t.refs);
     if (t.parent_thread) body.append(el("h4", null, "Branched from"), el("div", null, t.parent_thread.title));
     if (t.branches && t.branches.length) {
@@ -259,15 +414,30 @@ function renderDetail() {
   }
 }
 
+function heading(text, what) {
+  const h = el("div", "heading");
+  h.append(el("h3", null, text), copyButton(() => text, what));
+  return h;
+}
+
+function copyBlock(text, what) {
+  const wrap = el("div", "notes-wrap");
+  wrap.append(el("div", "notes", text), copyButton(() => text, what));
+  return wrap;
+}
+
 function drawRefs(body, refs) {
   if (!refs || !refs.length) return;
   body.append(el("h4", null, "Links"));
   for (const r of refs) {
+    const line = el("div", "ref-row");
     const b = el("button", "ref");
     b.append(el("span", "kind", r.kind), document.createTextNode(r.label || r.url));
-    b.title = r.url;
+    b.title = "Open " + r.url;
     b.addEventListener("click", () => openUrl(r.url));
-    body.append(b);
+    line.append(b, copyButton(() => r.url, "link"));
+    body.append(line);
+    if (r.summary) body.append(el("div", "ref-summary", r.summary));
   }
 }
 
@@ -318,7 +488,7 @@ function demoBoard(includeClosed) {
       bead(2, 2, "Peer approval", "done", 46, 20, { notes: "Approved by Dana" }),
       bead(3, 3, "Management approval", "waiting", 20, null, {
         people: [{ name: "marta", role: "waiting_on" }],
-        refs: [{ id: 1, kind: "pr", url: "https://example.com/pr/42", label: "PR 42" }],
+        refs: [{ id: 1, kind: "pr", url: "https://example.com/pr/42", label: "PR 42", summary: "Bumps the EKS cluster from 1.30 to 1.31" }],
         notes: "Pinged in Slack twice",
       }),
     ], { waited: "8h", waited_wall: "20h", waiting_on: ["marta"],

@@ -21,11 +21,11 @@ fn migrations_apply_once_and_are_idempotent() {
     let dir = std::env::temp_dir().join(format!("gc-test-{}", std::process::id()));
     let path = dir.join("nested").join("gc.db");
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 5);
+    assert_eq!(s.schema_version().unwrap(), 6);
     assert_eq!(s.limit().unwrap(), Some(7));
     drop(s);
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 5);
+    assert_eq!(s.schema_version().unwrap(), 6);
     assert_eq!(s.thread_types().unwrap().len(), 4);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -42,6 +42,7 @@ fn typed_thread_starts_at_first_stage_and_walks_templates() {
                 kind: "ticket".into(),
                 url: "https://jira.example/INFRA-1".into(),
                 label: None,
+                summary: None,
             }],
             ..Default::default()
         })
@@ -266,6 +267,7 @@ fn branches_and_refs_lookup() {
                     kind: "slack".into(),
                     url: url.into(),
                     label: None,
+                    summary: None,
                 }],
                 ..Default::default()
             }),
@@ -313,6 +315,7 @@ fn bad_inputs_are_rejected_cleanly() {
                 kind: "jira".into(),
                 url: "u".into(),
                 label: None,
+                summary: None,
             }],
             ..Default::default()
         })

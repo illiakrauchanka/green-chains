@@ -39,6 +39,7 @@ fn open_threads_keep_slot_order_and_carry_beads_and_waits() {
                 kind: "pr".into(),
                 url: "https://example.com/pr/1".into(),
                 label: Some("PR 1".into()),
+                summary: None,
             }],
             ..Default::default()
         },
@@ -135,4 +136,57 @@ fn board_reads_a_database_file_written_elsewhere() {
     assert_eq!(reader.board(false).unwrap().open, 1);
     drop((writer, reader));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn pr_summary_is_stored_and_the_same_link_fills_it_in() {
+    let mut s = Store::open_in_memory().unwrap();
+    let t = s.open_thread(thread("Bump EKS", Some("change"))).unwrap();
+    let pr = |summary: Option<&str>| RefInput {
+        kind: "pr".into(),
+        url: "https://example.com/pr/7".into(),
+        label: None,
+        summary: summary.map(Into::into),
+    };
+    s.update_bead(
+        t.id,
+        BeadUpdate {
+            refs: vec![pr(None)],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // Same url again with a summary: filled in, not duplicated.
+    let shown = s
+        .update_bead(
+            t.id,
+            BeadUpdate {
+                refs: vec![pr(Some("  Bumps the EKS cluster from 1.30 to 1.31  "))],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let refs = &shown.beads[0].refs;
+    assert_eq!(refs.len(), 1);
+    assert_eq!(
+        refs[0].summary.as_deref(),
+        Some("Bumps the EKS cluster from 1.30 to 1.31")
+    );
+    // A later call without a summary keeps it.
+    let shown = s
+        .update_bead(
+            t.id,
+            BeadUpdate {
+                refs: vec![pr(None)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(shown.beads[0].refs[0].summary.is_some());
+
+    let j = board_json(&s, false);
+    assert_eq!(
+        j["threads"][0]["beads"][0]["refs"][0]["summary"],
+        "Bumps the EKS cluster from 1.30 to 1.31"
+    );
 }

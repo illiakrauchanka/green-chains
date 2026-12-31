@@ -71,6 +71,7 @@ fn hooks_follow_a_session() {
                 kind: "pr".into(),
                 url: "https://github.com/acme/infra/pull/42".into(),
                 label: None,
+                summary: None,
             }],
             ..Default::default()
         })

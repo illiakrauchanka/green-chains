@@ -72,7 +72,7 @@ People sit on beads, not on threads. Everyone involved in a thread is the union 
 
 ### refs
 
-A ref is an external link with a `kind` (`ticket`, `slack`, `wiz`, `cve`, `pr`, `mr`, `doc` or `other`), a `url` and an optional `label`.
+A ref is an external link with a `kind` (`ticket`, `slack`, `wiz`, `cve`, `pr`, `mr`, `doc` or `other`), a `url`, an optional `label` and an optional `summary`. The summary is one short plain sentence on what a PR or MR changes, for example "Bumps the EKS cluster from 1.30 to 1.31" (migration 0006). Nobody reads long MR descriptions, so the review request that the desktop app copies for a reviewer carries this sentence. Sending a link that the same thread or bead already has fills in its label or summary instead of adding a second copy.
 
 A ref belongs to either a thread or a bead, never both:
 

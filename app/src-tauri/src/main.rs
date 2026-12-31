@@ -67,6 +67,52 @@ fn open_url(url: String) -> Result<(), String> {
     cmd.arg(url).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Put text on the system clipboard. The window tries the browser
+/// clipboard first and falls back to this, which works whatever the
+/// WebView allows.
+#[tauri::command]
+fn copy_text(text: String) -> Result<(), String> {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    #[cfg(target_os = "macos")]
+    let candidates: &[(&str, &[&str])] = &[("pbcopy", &[])];
+    #[cfg(target_os = "windows")]
+    let candidates: &[(&str, &[&str])] = &[("clip", &[])];
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let candidates: &[(&str, &[&str])] = &[
+        ("wl-copy", &[]),
+        ("xclip", &["-selection", "clipboard"]),
+        ("xsel", &["--clipboard", "--input"]),
+    ];
+    let mut last = String::from("no clipboard tool found");
+    for (cmd, args) in candidates {
+        let child = Command::new(cmd)
+            .args(*args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let mut child = match child {
+            Ok(c) => c,
+            Err(e) => {
+                last = format!("{cmd}: {e}");
+                continue;
+            }
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(text.as_bytes())
+                .map_err(|e| e.to_string())?;
+        }
+        let status = child.wait().map_err(|e| e.to_string())?;
+        if status.success() {
+            return Ok(());
+        }
+        last = format!("{cmd} exited with {status}");
+    }
+    Err(last)
+}
+
 fn db_flag() -> Option<PathBuf> {
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -93,7 +139,7 @@ fn main() {
             db_path,
             store: Mutex::new(None),
         })
-        .invoke_handler(tauri::generate_handler![board, open_url])
+        .invoke_handler(tauri::generate_handler![board, open_url, copy_text])
         .run(tauri::generate_context!())
         .expect("error while running the Green Chains app");
 }

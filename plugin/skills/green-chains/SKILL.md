@@ -29,6 +29,7 @@ At most seven threads can be open. When `open_thread` fails on the limit, show t
 * **Next stage:** `add_bead`. It closes the current bead as done and opens the next one in one call. Use the type's next stage when it fits, or give your own title.
 * **Blocked on someone:** `update_bead` with `status: waiting` and `waiting_on` set to the person, for example the reviewer or approver.
 * **New facts on the same stage:** `update_bead` with a `note` and any new `refs`, such as the PR link.
+* **PR or MR links:** give every `pr` or `mr` ref a `summary`: one short plain sentence on what the change does, written from the diff or the commit message, for example "Bumps the EKS cluster from 1.30 to 1.31" or "Lets the data team read the Grafana prod folder". No ticket numbers, no jargon, no list, under about 15 words. It goes straight into the review request the user copies for the reviewer. To add a summary to a link that is already there, send the same url again with the summary.
 * **Done or no longer needed:** `finish_thread` with `done` or `dropped`, plus a one line note.
 
 A thread has **one open bead at a time**. Do not create beads for future stages. Write the planned next steps into the open bead's notes instead, for example "Next: get approval from Alex, then apply in prod".

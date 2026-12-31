@@ -31,6 +31,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0005_work_schedule",
         include_str!("../migrations/0005_work_schedule.sql"),
     ),
+    (
+        "0006_ref_summary",
+        include_str!("../migrations/0006_ref_summary.sql"),
+    ),
 ];
 
 /// The message the open thread limit triggers raise.
@@ -59,6 +63,8 @@ pub struct RefInput {
     pub kind: String,
     pub url: String,
     pub label: Option<String>,
+    /// One short sentence on what a PR or MR changes.
+    pub summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -109,6 +115,9 @@ pub struct RefOut {
     pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// One short sentence on what a PR or MR changes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -1282,6 +1291,11 @@ fn touch_bead(tx: &Transaction, bead_id: i64, ts: &str) -> Result<()> {
     Ok(())
 }
 
+/// Trimmed text, or nothing when it is empty.
+fn clean(s: Option<&str>) -> Option<String> {
+    s.map(str::trim).filter(|v| !v.is_empty()).map(String::from)
+}
+
 fn insert_ref(
     tx: &Transaction,
     thread_id: Option<i64>,
@@ -1293,10 +1307,33 @@ fn insert_ref(
     if url.is_empty() {
         bail!("ref url must not be empty");
     }
-    tx.execute(
-        "INSERT INTO refs (thread_id, bead_id, kind, url, label) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![thread_id, bead_id, r.kind, url, r.label],
-    )?;
+    let label = clean(r.label.as_deref());
+    let summary = clean(r.summary.as_deref());
+    // The same link again on the same thread or bead fills in its label
+    // or summary instead of adding a second copy.
+    let existing: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM refs WHERE thread_id IS ?1 AND bead_id IS ?2 AND url = ?3",
+            params![thread_id, bead_id, url],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match existing {
+        Some(id) => {
+            tx.execute(
+                "UPDATE refs SET label = coalesce(?2, label), summary = coalesce(?3, summary)
+                 WHERE id = ?1",
+                params![id, label, summary],
+            )?;
+        }
+        None => {
+            tx.execute(
+                "INSERT INTO refs (thread_id, bead_id, kind, url, label, summary)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![thread_id, bead_id, r.kind, url, label, summary],
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -1356,7 +1393,7 @@ fn refs_for(
     bead_id: Option<i64>,
 ) -> Result<Vec<RefOut>> {
     let mut stmt = conn.prepare(
-        "SELECT id, kind, url, label FROM refs
+        "SELECT id, kind, url, label, summary FROM refs
          WHERE (?1 IS NOT NULL AND thread_id = ?1) OR (?2 IS NOT NULL AND bead_id = ?2)
          ORDER BY id",
     )?;
@@ -1367,6 +1404,7 @@ fn refs_for(
                 kind: r.get(1)?,
                 url: r.get(2)?,
                 label: r.get(3)?,
+                summary: r.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?)

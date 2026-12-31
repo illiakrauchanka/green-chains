@@ -54,6 +54,13 @@ pub struct RefArg {
     /// Optional short label, for example "INFRA-123".
     #[serde(default)]
     pub label: Option<String>,
+    /// For a pr or mr link: one short plain sentence on what the change
+    /// does, for example "Bumps the EKS cluster from 1.30 to 1.31". Write
+    /// it from the diff or the commit message. It goes into the review
+    /// request the desktop app copies for the reviewer. Sending the same
+    /// url again on the same thread or bead fills it in.
+    #[serde(default)]
+    pub summary: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -217,6 +224,7 @@ fn refs(v: Vec<RefArg>) -> Vec<RefInput> {
             kind: r.kind,
             url: r.url,
             label: r.label,
+            summary: r.summary,
         })
         .collect()
 }
