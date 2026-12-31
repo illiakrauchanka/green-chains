@@ -97,10 +97,9 @@ fn closed_threads_only_when_asked_and_after_open_ones() {
     let a = s.open_thread(thread("Done one", None)).unwrap();
     let b = s.open_thread(thread("Still open", None)).unwrap();
     let c = s.open_thread(thread("Dropped one", None)).unwrap();
-    s.finish_thread(a.id, "done", None).unwrap();
+    s.finish_thread(a.id, "done", "Shipped").unwrap();
     std::thread::sleep(std::time::Duration::from_millis(5));
-    s.finish_thread(c.id, "dropped", Some("not needed"))
-        .unwrap();
+    s.finish_thread(c.id, "dropped", "not needed").unwrap();
 
     let j = board_json(&s, false);
     let ids: Vec<i64> = j["threads"]

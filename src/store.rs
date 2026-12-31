@@ -35,10 +35,19 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0006_ref_summary",
         include_str!("../migrations/0006_ref_summary.sql"),
     ),
+    (
+        "0007_thread_resolution",
+        include_str!("../migrations/0007_thread_resolution.sql"),
+    ),
 ];
 
 /// The message the open thread limit triggers raise.
 pub const LIMIT_MESSAGE: &str = "open thread limit reached";
+/// Longest resolution or PR summary, in characters. These are read at a
+/// glance, so they must stay one short line.
+pub const MAX_SHORT: usize = 120;
+/// Longest single note added to a bead, in characters.
+pub const MAX_NOTE: usize = 200;
 
 pub const THREAD_SOURCES: &[&str] = &["slack", "ticket", "ciso", "wiz", "cve", "self", "other"];
 pub const REF_KINDS: &[&str] = &["ticket", "slack", "wiz", "cve", "pr", "mr", "doc", "other"];
@@ -177,6 +186,9 @@ pub struct ThreadOut {
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closed_at: Option<String>,
+    /// For a closed thread: one short sentence on how it ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
     /// Total time from opening to closing, or to now while open, in
     /// working time.
     pub age: String,
@@ -312,7 +324,7 @@ fn parse_time(s: &str) -> Option<DateTime<Utc>> {
         .map(|d| d.with_timezone(&Utc))
 }
 
-fn hours_between(start: &str, end: Option<&str>) -> f64 {
+pub(crate) fn hours_between(start: &str, end: Option<&str>) -> f64 {
     let Some(start) = parse_time(start) else {
         return 0.0;
     };
@@ -321,7 +333,7 @@ fn hours_between(start: &str, end: Option<&str>) -> f64 {
     (secs as f64 / 3600.0 * 100.0).round() / 100.0
 }
 
-fn sched_hours(sched: &Schedule, start: &str, end: Option<&str>) -> f64 {
+pub(crate) fn sched_hours(sched: &Schedule, start: &str, end: Option<&str>) -> f64 {
     let Some(start) = parse_time(start) else {
         return 0.0;
     };
@@ -330,7 +342,7 @@ fn sched_hours(sched: &Schedule, start: &str, end: Option<&str>) -> f64 {
 }
 
 /// Working time reads in hours; with the schedule off it reads like wall time.
-fn work_text(sched: &Schedule, hours: f64) -> String {
+pub(crate) fn work_text(sched: &Schedule, hours: f64) -> String {
     if sched.enabled {
         human_work_duration(hours)
     } else {
@@ -439,6 +451,11 @@ impl Store {
             tx.commit()?;
         }
         Ok(())
+    }
+
+    /// The connection, for read only queries elsewhere in the crate.
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
     }
 
     pub fn schema_version(&self) -> Result<i64> {
@@ -609,13 +626,23 @@ impl Store {
 
     /// Finish a thread as done, or drop it. The open bead, if any, is closed
     /// first: done when the thread is done, skipped when it is dropped.
+    /// Close a thread as done or dropped. `resolution` is required: one
+    /// short sentence on how it ended, so a closed thread never just stops.
     pub fn finish_thread(
         &mut self,
         thread_id: i64,
         status: &str,
-        note: Option<&str>,
+        resolution: &str,
     ) -> Result<ThreadOut> {
         check_enum("status", status, &["done", "dropped"])?;
+        let resolution = resolution.trim();
+        check_short("resolution", resolution, MAX_SHORT)?;
+        if resolution.is_empty() {
+            bail!(
+                "a resolution is required: one short sentence on why the thread is {status}, \
+                 for example \"Resolved by the platform team without me\""
+            );
+        }
         self.write(|tx| {
             let current = thread_status(tx, thread_id)?;
             if current != "open" {
@@ -624,14 +651,13 @@ impl Store {
             let ts = now();
             if let Some(bead_id) = open_bead_id(tx, thread_id)? {
                 let bead_status = if status == "done" { "done" } else { "skipped" };
-                close_bead_tx(tx, bead_id, bead_status, None, &ts)?;
-            }
-            if let Some(note) = note.filter(|n| !n.trim().is_empty()) {
-                append_thread_description(tx, thread_id, note)?;
+                let note = format!("Thread {status}: {resolution}");
+                close_bead_tx(tx, bead_id, bead_status, Some(&note), &ts)?;
             }
             tx.execute(
-                "UPDATE threads SET status = ?2, closed_at = ?3, updated_at = ?3 WHERE id = ?1",
-                params![thread_id, status, ts],
+                "UPDATE threads SET status = ?2, closed_at = ?3, updated_at = ?3, resolution = ?4
+                 WHERE id = ?1",
+                params![thread_id, status, ts, resolution],
             )?;
             Ok(())
         })?;
@@ -646,7 +672,8 @@ impl Store {
                 bail!("thread {thread_id} is already open");
             }
             tx.execute(
-                "UPDATE threads SET status = 'open', closed_at = NULL, updated_at = ?2 WHERE id = ?1",
+                "UPDATE threads SET status = 'open', closed_at = NULL, resolution = NULL, updated_at = ?2
+                 WHERE id = ?1",
                 params![thread_id, now()],
             )?;
             Ok(())
@@ -885,7 +912,7 @@ impl Store {
             .conn
             .query_row(
                 "SELECT t.id, t.title, tt.key, t.source, t.status, t.description, t.created_at,
-                        t.updated_at, t.closed_at, t.parent_bead_id, t.thread_type_id
+                        t.updated_at, t.closed_at, t.parent_bead_id, t.thread_type_id, t.resolution
                  FROM threads t LEFT JOIN thread_types tt ON tt.id = t.thread_type_id
                  WHERE t.id = ?1",
                 [thread_id],
@@ -902,6 +929,7 @@ impl Store {
                         r.get::<_, Option<String>>(8)?,
                         r.get::<_, Option<i64>>(9)?,
                         r.get::<_, Option<i64>>(10)?,
+                        r.get::<_, Option<String>>(11)?,
                     ))
                 },
             )
@@ -919,6 +947,7 @@ impl Store {
             closed_at,
             parent_bead_id,
             type_id,
+            resolution,
         ) = row;
 
         let mut stmt = self.conn.prepare(
@@ -1022,6 +1051,7 @@ impl Store {
             created_at,
             updated_at,
             closed_at,
+            resolution,
             age,
             age_wall,
             time_basis: sched.describe().basis,
@@ -1204,6 +1234,9 @@ fn insert_bead(tx: &Transaction, thread_id: i64, bead: &NewBead) -> Result<i64> 
         None => now(),
     };
 
+    if let Some(n) = &bead.notes {
+        check_short("notes", n, MAX_NOTE)?;
+    }
     tx.execute(
         "INSERT INTO beads (thread_id, position, stage_template_id, title, status, started_at, notes, created_by, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?6)",
@@ -1256,20 +1289,11 @@ fn append_bead_note(tx: &Transaction, bead_id: i64, note: &str) -> Result<()> {
     if note.is_empty() {
         return Ok(());
     }
+    check_short("note", note, MAX_NOTE)?;
     tx.execute(
         "UPDATE beads SET notes = CASE WHEN notes IS NULL OR notes = '' THEN ?2 ELSE notes || char(10) || ?2 END
          WHERE id = ?1",
         params![bead_id, note],
-    )?;
-    Ok(())
-}
-
-fn append_thread_description(tx: &Transaction, thread_id: i64, note: &str) -> Result<()> {
-    tx.execute(
-        "UPDATE threads SET description = CASE WHEN description IS NULL OR description = '' THEN ?2
-                                               ELSE description || char(10) || ?2 END
-         WHERE id = ?1",
-        params![thread_id, note.trim()],
     )?;
     Ok(())
 }
@@ -1291,6 +1315,19 @@ fn touch_bead(tx: &Transaction, bead_id: i64, ts: &str) -> Result<()> {
     Ok(())
 }
 
+/// Refuse text longer than `max` characters with a message that asks for
+/// one short line.
+fn check_short(field: &str, text: &str, max: usize) -> Result<()> {
+    let n = text.trim().chars().count();
+    if n > max {
+        bail!(
+            "{field} is {n} characters, the limit is {max}. Write one short line, like a thesis, \
+             for example \"Resolved by product team without me\""
+        );
+    }
+    Ok(())
+}
+
 /// Trimmed text, or nothing when it is empty.
 fn clean(s: Option<&str>) -> Option<String> {
     s.map(str::trim).filter(|v| !v.is_empty()).map(String::from)
@@ -1309,6 +1346,9 @@ fn insert_ref(
     }
     let label = clean(r.label.as_deref());
     let summary = clean(r.summary.as_deref());
+    if let Some(s) = &summary {
+        check_short("summary", s, MAX_SHORT)?;
+    }
     // The same link again on the same thread or bead fills in its label
     // or summary instead of adding a second copy.
     let existing: Option<i64> = tx

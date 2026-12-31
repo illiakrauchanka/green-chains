@@ -10,6 +10,10 @@ const state = {
   board: null,
   selected: null, // { thread: id, bead: id or null }
   lastOk: null,
+  tab: localStorage.getItem("gc.tab") === "people" ? "people" : "threads",
+  period: localStorage.getItem("gc.period") || "30",
+  stats: null,
+  openPerson: null,
 };
 
 // --- data -------------------------------------------------------------------
@@ -33,17 +37,142 @@ function openUrl(url) {
   }
 }
 
+async function fetchStats() {
+  const days = state.period === "all" ? null : Number(state.period);
+  const tauri = window.__TAURI__;
+  if (tauri && tauri.core) return tauri.core.invoke("wait_stats", { days });
+  return demoStats(days);
+}
+
 async function refresh() {
   try {
-    const board = await fetchBoard();
-    state.board = board;
+    if (state.tab === "people") {
+      state.stats = await fetchStats();
+      renderPeople();
+    } else {
+      state.board = await fetchBoard();
+      render();
+    }
     state.lastOk = Date.now();
     $("error").hidden = true;
-    render();
   } catch (e) {
     showError(e);
   }
   tick();
+}
+
+function setTab(tab) {
+  state.tab = tab;
+  localStorage.setItem("gc.tab", tab);
+  const people = tab === "people";
+  $("tab-threads").classList.toggle("active", !people);
+  $("tab-people").classList.toggle("active", people);
+  $("main").hidden = people;
+  $("people-view").hidden = !people;
+  $("meter").style.visibility = people ? "hidden" : "visible";
+  $("closed-toggle").hidden = people;
+  $("period-box").hidden = !people;
+  if (people) $("detail").hidden = true;
+  refresh();
+}
+
+// --- people -------------------------------------------------------------------
+
+function peopleText(st) {
+  const period = st.days ? `last ${st.days} days` : "all time";
+  const lines = [`Who my beads waited on (${period}, working time)`];
+  st.people.forEach((p, i) => {
+    lines.push(`${i + 1}. ${p.name}: ${p.total} over ${p.waits} wait${p.waits === 1 ? "" : "s"}, average ${p.average}, longest ${p.longest}${p.open_waits ? `, ${p.open_waits} open now` : ""}`);
+  });
+  return lines.join("\n");
+}
+
+function renderPeople() {
+  const st = state.stats;
+  if (!st) return;
+  const body = $("people-body");
+  body.replaceChildren();
+  const period = st.days ? `the last ${st.days} days` : "all time";
+  $("people-note").textContent =
+    `Open and closed threads, ${period}. A wait is a bead marked as waiting on someone, counted from the bead's start. Times: ${st.time_basis}.`;
+  $("basis").textContent = "Times: " + st.time_basis;
+  const copyBox = $("people-copy");
+  copyBox.replaceChildren();
+  if (st.people.length) copyBox.append(copyButton(() => peopleText(st), "list", "Copy list"));
+  if (!st.people.length) {
+    const tr = el("tr");
+    const td = el("td", "empty-state", "No bead has waited on anyone in this period yet.");
+    td.colSpan = 8;
+    tr.append(td);
+    body.append(tr);
+    return;
+  }
+  const max = Math.max(...st.people.map((p) => p.total_hours), 0.01);
+  st.people.forEach((p, i) => {
+    const tr = el("tr", "person");
+    if (state.openPerson === p.name) tr.classList.add("open");
+    tr.append(el("td", "rank", String(i + 1)));
+    const nameTd = el("td", "name");
+    nameTd.append(el("span", "caret", state.openPerson === p.name ? "▾" : "▸"), document.createTextNode(" " + p.name));
+    tr.append(nameTd);
+    const barTd = el("td", "bar-col");
+    const bar = el("div", "bar");
+    const fill = el("div", "fill");
+    fill.style.width = `${Math.max(2, (p.total_hours / max) * 100)}%`;
+    bar.append(fill);
+    const barWrap = el("div", "bar-wrap");
+    barWrap.append(bar, el("span", "bar-label", p.total));
+    barTd.append(barWrap);
+    tr.append(barTd);
+    tr.append(el("td", null, String(p.waits)));
+    tr.append(el("td", null, p.average));
+    const longest = el("td", null, p.longest);
+    longest.title = `${p.longest_wait.bead_title} in ${p.longest_wait.thread_title}`;
+    tr.append(longest);
+    tr.append(el("td", p.open_waits ? "waits" : "muted", String(p.open_waits)));
+    tr.append(el("td", "muted", p.total_wall));
+    tr.addEventListener("click", () => {
+      state.openPerson = state.openPerson === p.name ? null : p.name;
+      renderPeople();
+    });
+    body.append(tr);
+
+    if (state.openPerson === p.name) {
+      const sub = el("tr", "beads-row");
+      const td = el("td");
+      td.colSpan = 8;
+      const list = el("div", "wait-list");
+      for (const w of p.beads) {
+        const item = el("button", "wait-item");
+        item.append(el("span", "bead " + (w.open ? "waiting" : "done")));
+        const txt = el("div", "bead-text");
+        txt.append(el("div", "name", `${w.bead_title} · ${w.thread_title}`));
+        const when = w.open ? `since ${fmtTime(w.started_at)}, still waiting` : `${fmtTime(w.started_at)} to ${fmtTime(w.ended_at)}`;
+        txt.append(el("div", "time", `${w.duration} working · ${w.duration_wall} wall · ${when}`));
+        item.append(txt);
+        item.title = "Show this bead on the threads board";
+        item.addEventListener("click", (e) => {
+          e.stopPropagation();
+          showBead(w.thread_id, w.bead_id, !w.open);
+        });
+        list.append(item);
+      }
+      td.append(list);
+      sub.append(td);
+      body.append(sub);
+    }
+  });
+}
+
+// Jump to a bead on the board, turning on closed threads when it needs them.
+function showBead(threadId, beadId, maybeClosed) {
+  state.selected = { thread: threadId, bead: beadId };
+  if (maybeClosed && !state.includeClosed) {
+    state.includeClosed = true;
+    $("show-closed").checked = true;
+    localStorage.setItem("gc.showClosed", "1");
+  }
+  setTab("threads");
 }
 
 function showError(e) {
@@ -174,6 +303,7 @@ function threadSummary(t) {
   const lines = [t.title];
   const head = [t.thread_type, t.status !== "open" ? t.status : null].filter(Boolean).join(", ");
   if (head) lines[0] += ` (${head})`;
+  if (t.status !== "open" && t.resolution) lines.push(`Resolution: ${t.resolution}`);
   if (t.status === "open" && t.waited) {
     const who = t.waiting_on && t.waiting_on.length ? `, waiting on ${t.waiting_on.join(", ")}` : "";
     lines.push(`Current stage waited ${t.waited} working, ${t.waited_wall} wall${who}`);
@@ -292,6 +422,7 @@ function drawStrand(t, overLimit) {
   if (t.status !== "open") meta.append(el("span", null, "took " + t.age));
   if (t.waiting_on && t.waiting_on.length) meta.append(el("span", "waits", "on " + t.waiting_on.join(", ")));
   card.append(meta);
+  if (t.status !== "open" && t.resolution) card.append(el("div", "resolution-line", t.resolution));
   card.title = `${t.title}\nOpen for ${t.age} working, ${t.age_wall} wall`;
   card.addEventListener("click", () => select(t.id, null));
   s.append(card);
@@ -405,6 +536,12 @@ function renderDetail() {
     row("Current bead", cur ? cur.title : null);
     body.append(dl);
     if (t.description) body.append(el("h4", null, "Description"), copyBlock(t.description, "description"));
+    if (t.status !== "open") {
+      const res = el("div", "resolution-head");
+      res.append(el("h4", null, "Resolution"), el("span", "badge " + t.status, t.status));
+      body.append(res);
+      body.append(t.resolution ? copyBlock(t.resolution, "resolution") : el("div", "muted", "No resolution was recorded for this thread."));
+    }
     drawRefs(body, t.refs);
     if (t.parent_thread) body.append(el("h4", null, "Branched from"), el("div", null, t.parent_thread.title));
     if (t.branches && t.branches.length) {
@@ -458,16 +595,45 @@ function start() {
     localStorage.setItem("gc.showClosed", box.checked ? "1" : "0");
     refresh();
   });
+  $("tab-threads").addEventListener("click", () => setTab("threads"));
+  $("tab-people").addEventListener("click", () => setTab("people"));
+  const period = $("period");
+  period.value = state.period;
+  period.addEventListener("change", () => {
+    state.period = period.value;
+    localStorage.setItem("gc.period", period.value);
+    refresh();
+  });
   $("detail-close").addEventListener("click", () => { state.selected = null; render(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && state.selected) { state.selected = null; render(); }
   });
-  refresh();
+  setTab(state.tab);
   setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
   setInterval(tick, 1000);
 }
 
 // --- sample data for the browser preview ----------------------------------------
+
+function demoStats(days) {
+  const w = (tt, bt, h, open) => ({
+    thread_id: 1, thread_title: tt, bead_id: 3, bead_title: bt, started_at: new Date(Date.now() - h * 7200e3).toISOString(),
+    ended_at: open ? undefined : new Date().toISOString(), open, duration: `${h}h`, hours: h, duration_wall: `${h * 2}h`, hours_wall: h * 2,
+  });
+  const p = (name, total, waits, open, beads) => ({
+    name, waits, open_waits: open, threads: waits, total: `${total}h`, total_hours: total,
+    average: `${Math.round(total / waits)}h`, average_hours: total / waits, longest: `${beads[0].hours}h`, longest_hours: beads[0].hours,
+    longest_wait: { thread_id: 1, thread_title: beads[0].thread_title, bead_title: beads[0].bead_title, open: beads[0].open },
+    total_wall: `${total * 2}h`, total_hours_wall: total * 2, beads,
+  });
+  return Promise.resolve({
+    time_basis: "working hours only (sample)", days, people: [
+      p("marta", 31, 4, 1, [w("Bump EKS to 1.31", "Management approval", 14, true), w("Rotate RDS certs", "Approval", 9, false)]),
+      p("alex", 12, 5, 0, [w("Grafana access", "Peer review", 5, false)]),
+      p("ciso", 6, 1, 1, [w("Grafana access for data team", "Ask CISO", 6, true)]),
+    ],
+  });
+}
 
 function demoBoard(includeClosed) {
   const iso = (h) => new Date(Date.now() - h * 3600e3).toISOString();
@@ -510,7 +676,7 @@ function demoBoard(includeClosed) {
   if (includeClosed) {
     threads.push(th(5, "Rotate RDS certs", "change", "ticket", [
       bead(11, 1, "Open PR", "done", 90, 80), bead(12, 2, "Apply", "done", 80, 70),
-    ], { status: "done", closed_at: iso(70), age: "9h", age_wall: "1d 6h" }));
+    ], { status: "done", closed_at: iso(70), age: "9h", age_wall: "1d 6h", resolution: "Merged and applied in prod" }));
   }
   return Promise.resolve({
     generated_at: new Date().toISOString(), time_basis: "working hours only (sample)",

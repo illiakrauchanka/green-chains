@@ -5,6 +5,7 @@ pub mod board;
 pub mod hook;
 pub mod schedule;
 pub mod server;
+pub mod stats;
 pub mod store;
 
 use std::path::PathBuf;

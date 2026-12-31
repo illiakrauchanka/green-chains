@@ -44,6 +44,24 @@ fn board(state: tauri::State<'_, AppState>, include_closed: bool) -> Result<Boar
     }
 }
 
+/// Who the beads waited on, per person, for the People tab. `days`
+/// limits it to the last so many days; none means all time.
+#[tauri::command]
+fn wait_stats(
+    state: tauri::State<'_, AppState>,
+    days: Option<u32>,
+) -> Result<green_chains::stats::WaitStats, String> {
+    let mut guard = state.store.lock().map_err(|e| e.to_string())?;
+    if guard.is_none() {
+        *guard = Some(Store::open(&state.db_path).map_err(|e| format!("{e:#}"))?);
+    }
+    let store = guard.as_ref().expect("store was just set");
+    store.wait_stats(days).map_err(|e| {
+        *guard = None;
+        format!("{e:#}")
+    })
+}
+
 /// Open a ref (PR, ticket, Slack link) in the default browser. Only http
 /// and https links, so a stored value can never start another program.
 #[tauri::command]
@@ -139,7 +157,9 @@ fn main() {
             db_path,
             store: Mutex::new(None),
         })
-        .invoke_handler(tauri::generate_handler![board, open_url, copy_text])
+        .invoke_handler(tauri::generate_handler![
+            board, wait_stats, open_url, copy_text
+        ])
         .run(tauri::generate_context!())
         .expect("error while running the Green Chains app");
 }

@@ -21,11 +21,11 @@ fn migrations_apply_once_and_are_idempotent() {
     let dir = std::env::temp_dir().join(format!("gc-test-{}", std::process::id()));
     let path = dir.join("nested").join("gc.db");
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 6);
+    assert_eq!(s.schema_version().unwrap(), 7);
     assert_eq!(s.limit().unwrap(), Some(7));
     drop(s);
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 6);
+    assert_eq!(s.schema_version().unwrap(), 7);
     assert_eq!(s.thread_types().unwrap().len(), 4);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -202,14 +202,17 @@ fn finish_and_drop_close_the_head() {
             ..Default::default()
         })
         .unwrap();
-    let a = s.finish_thread(a.id, "done", Some("shipped")).unwrap();
+    let a = s.finish_thread(a.id, "done", "shipped").unwrap();
     assert_eq!(a.status, "done");
     assert_eq!(a.beads[0].status, "done");
-    assert_eq!(a.description.as_deref(), Some("shipped"));
-    let b = s.finish_thread(b.id, "dropped", None).unwrap();
+    assert_eq!(a.resolution.as_deref(), Some("shipped"));
+    assert_eq!(a.beads[0].notes.as_deref(), Some("Thread done: shipped"));
+    let b = s
+        .finish_thread(b.id, "dropped", "no longer needed")
+        .unwrap();
     assert_eq!(b.beads[0].status, "skipped");
     assert!(
-        s.finish_thread(b.id, "done", None).is_err(),
+        s.finish_thread(b.id, "done", "again").is_err(),
         "already closed"
     );
     assert!(
@@ -239,7 +242,8 @@ fn limit_of_seven_is_reported_with_open_threads() {
     // Nothing was written by the failed attempt.
     assert_eq!(s.list_open().unwrap().open, 7);
 
-    s.finish_thread(ids[0], "dropped", None).unwrap();
+    s.finish_thread(ids[0], "dropped", "freeing a slot")
+        .unwrap();
     s.open_thread(thread("Task 8")).unwrap();
     let e = s.reopen_thread(ids[0]).unwrap_err();
     assert!(e.downcast_ref::<LimitReached>().is_some());
@@ -397,4 +401,69 @@ fn work_schedule_can_change_and_is_checked() {
     let t = s.show_thread(t.id).unwrap();
     assert_eq!(t.beads[0].duration, "4d");
     assert_eq!(t.time_basis, "wall clock time");
+}
+
+#[test]
+fn finishing_needs_a_resolution_and_reopening_clears_it() {
+    let mut s = Store::open_in_memory().unwrap();
+    let t = s.open_thread(thread("Clarify ticket")).unwrap();
+    let err = s.finish_thread(t.id, "dropped", "   ").unwrap_err();
+    assert!(err.to_string().contains("resolution is required"), "{err}");
+    assert_eq!(s.list_open().unwrap().open, 1, "still open after the error");
+
+    let t = s
+        .finish_thread(
+            t.id,
+            "dropped",
+            " Resolved by the platform team without me ",
+        )
+        .unwrap();
+    assert_eq!(
+        t.resolution.as_deref(),
+        Some("Resolved by the platform team without me")
+    );
+    let t = s.reopen_thread(t.id).unwrap();
+    assert_eq!(t.status, "open");
+    assert!(t.resolution.is_none());
+}
+
+#[test]
+fn long_texts_are_refused_so_they_stay_short() {
+    let mut s = Store::open_in_memory().unwrap();
+    let t = s.open_thread(thread("Short texts")).unwrap();
+    let long = "word ".repeat(40);
+    let err = s.finish_thread(t.id, "done", &long).unwrap_err();
+    assert!(err.to_string().contains("limit is 120"), "{err}");
+    let err = s
+        .add_bead(
+            t.id,
+            NewBead {
+                title: Some("Review".into()),
+                notes: Some("x".repeat(201)),
+                ..Default::default()
+            },
+            true,
+            None,
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("limit is 200"), "{err}");
+    s.add_bead(t.id, bead("Review"), true, None).unwrap();
+    let err = s
+        .update_bead(
+            t.id,
+            BeadUpdate {
+                refs: vec![RefInput {
+                    kind: "pr".into(),
+                    url: "https://example.com/pr/1".into(),
+                    label: None,
+                    summary: Some(long.clone()),
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("summary"), "{err}");
+    // A short one is fine.
+    s.finish_thread(t.id, "done", "Resolved by product team without me")
+        .unwrap();
 }

@@ -26,7 +26,12 @@ call find_thread_by_ref with its link first, then open_thread with the link as a
 * The task moves to the next stage (PR opened, approval asked, merged, applied): \
 add_bead, which closes the current bead as done and starts the next one.
 * The task is blocked on someone: update_bead with status waiting and waiting_on.
-* The task is finished or no longer needed: finish_thread with done or dropped.
+* The task is finished or no longer needed: finish_thread with done or dropped \
+and a resolution, one short sentence on how it ended.
+
+Keep every text you write short, like a thesis: one line, under about 10 \
+words, no lists, no filler. This holds for resolutions, PR summaries and \
+notes. Example: \"Resolved by product team without me\". Long text is refused.
 
 Durations (waited, duration, age) count working hours only, from the work \
 schedule (get_work_schedule, set_work_schedule); the *_wall fields are wall \
@@ -54,9 +59,10 @@ pub struct RefArg {
     /// Optional short label, for example "INFRA-123".
     #[serde(default)]
     pub label: Option<String>,
-    /// For a pr or mr link: one short plain sentence on what the change
-    /// does, for example "Bumps the EKS cluster from 1.30 to 1.31". Write
-    /// it from the diff or the commit message. It goes into the review
+    /// For a pr or mr link: what the change does, as a thesis. One short
+    /// line, under about 10 words, at most 120 characters, no list, for
+    /// example "Bumps EKS from 1.30 to 1.31". Write it from the diff or the
+    /// commit message. It goes into the review
     /// request the desktop app copies for the reviewer. Sending the same
     /// url again on the same thread or bead fills it in.
     #[serde(default)]
@@ -85,6 +91,7 @@ pub struct BeadArg {
     /// active (work in progress, the default) or waiting (blocked on someone).
     #[serde(default)]
     pub status: Option<String>,
+    /// Optional note, as a thesis: one short line, at most 200 characters.
     #[serde(default)]
     pub notes: Option<String>,
     /// People involved in this stage, for example the reviewer it waits on.
@@ -134,7 +141,7 @@ pub struct AddBeadArgs {
     /// adding fails while the thread still has an open bead.
     #[serde(default)]
     pub close_current: Option<bool>,
-    /// Note to add to the bead that gets closed.
+    /// Note to add to the bead that gets closed: one short line, at most 200 characters.
     #[serde(default)]
     pub close_note: Option<String>,
     /// user or claude (the default).
@@ -148,7 +155,7 @@ pub struct CloseBeadArgs {
     /// done (the default) or skipped.
     #[serde(default)]
     pub status: Option<String>,
-    /// Note to add to the bead.
+    /// Note to add to the bead: one short line, at most 200 characters.
     #[serde(default)]
     pub note: Option<String>,
     /// When the stage ended, RFC 3339. Defaults to now.
@@ -162,7 +169,7 @@ pub struct UpdateBeadArgs {
     /// active or waiting.
     #[serde(default)]
     pub status: Option<String>,
-    /// Note to append to the open bead.
+    /// Note to append to the open bead: one short line, at most 200 characters.
     #[serde(default)]
     pub note: Option<String>,
     /// Names of people the bead now waits on (role waiting_on).
@@ -180,9 +187,12 @@ pub struct FinishThreadArgs {
     pub thread_id: i64,
     /// done (the task is finished) or dropped (no longer needed).
     pub status: String,
-    /// Optional note, added to the thread description.
-    #[serde(default)]
-    pub note: Option<String>,
+    /// Required: how the thread ended, as a thesis. One short line, under
+    /// about 10 words, at most 120 characters, no list, no filler, from what
+    /// the user said. For example "Resolved by product team without me" or
+    /// "Merged and applied in prod".
+    #[serde(alias = "note")]
+    pub resolution: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -194,6 +204,14 @@ pub struct ThreadIdArgs {
 pub struct FindByRefArgs {
     /// The exact link, for example a Slack thread or Wiz finding URL.
     pub url: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WaitStatsArgs {
+    /// Only count waits in the last this many days, for example 7 or 30.
+    /// Leave out for all time.
+    #[serde(default)]
+    pub days: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -367,7 +385,7 @@ impl GreenChains {
         &self,
         Parameters(a): Parameters<FinishThreadArgs>,
     ) -> Result<String, String> {
-        self.with_store(|s| s.finish_thread(a.thread_id, &a.status, a.note.as_deref()))
+        self.with_store(|s| s.finish_thread(a.thread_id, &a.status, &a.resolution))
     }
 
     #[tool(description = "Reopen a done or dropped thread. Subject to the open thread limit.")]
@@ -412,6 +430,19 @@ impl GreenChains {
     )]
     async fn get_work_schedule(&self) -> Result<String, String> {
         self.with_store(|s| s.work_schedule())
+    }
+
+    #[tool(
+        description = "Who the user's beads wait on, over open and closed threads: per person \
+        the number of waits, open waits now, total, average and longest wait in working time \
+        (plus wall time), and every bead that waited on them. Sorted by total wait, most first. \
+        Use for \"who am I waiting on most\" or \"who is slowest to review\"."
+    )]
+    async fn people_wait_stats(
+        &self,
+        Parameters(a): Parameters<WaitStatsArgs>,
+    ) -> Result<String, String> {
+        self.with_store(|s| s.wait_stats(a.days))
     }
 
     #[tool(

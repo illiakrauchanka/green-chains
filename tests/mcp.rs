@@ -40,6 +40,7 @@ async fn tools_work_over_mcp() -> anyhow::Result<()> {
         "show_thread",
         "get_work_schedule",
         "set_work_schedule",
+        "people_wait_stats",
     ] {
         assert!(
             names.contains(&expected.to_string()),
@@ -85,12 +86,26 @@ async fn tools_work_over_mcp() -> anyhow::Result<()> {
     // Errors come back as tool errors with a readable message.
     let r = client
         .call_tool(
-            CallToolRequestParams::new("finish_thread")
-                .with_arguments(args(json!({"thread_id": id, "status": "maybe"}))),
+            CallToolRequestParams::new("finish_thread").with_arguments(args(
+                json!({"thread_id": id, "status": "maybe", "resolution": "x"}),
+            )),
         )
         .await?;
     assert_eq!(r.is_error, Some(true));
     assert!(text(&r).contains("done, dropped"), "{}", text(&r));
+
+    // Closing without a resolution is refused.
+    let r = client
+        .call_tool(
+            CallToolRequestParams::new("finish_thread")
+                .with_arguments(args(json!({"thread_id": id, "status": "done"}))),
+        )
+        .await;
+    let refused = match r {
+        Ok(r) => r.is_error == Some(true),
+        Err(_) => true,
+    };
+    assert!(refused, "finish_thread without a resolution must fail");
 
     // Fill up to the limit and check the message names the open threads.
     for i in 2..=7 {
@@ -111,6 +126,17 @@ async fn tools_work_over_mcp() -> anyhow::Result<()> {
     let msg = text(&r);
     assert!(msg.contains("Open thread limit reached: 7 of 7"), "{msg}");
     assert!(msg.contains("Fix public bucket"), "{msg}");
+
+    let r = client
+        .call_tool(
+            CallToolRequestParams::new("people_wait_stats")
+                .with_arguments(args(json!({"days": 30}))),
+        )
+        .await?;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    let stats: serde_json::Value = serde_json::from_str(&text(&r))?;
+    assert_eq!(stats["days"], 30);
+    assert!(stats["people"].is_array());
 
     client.cancel().await?;
     server.await??;
