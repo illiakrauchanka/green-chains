@@ -1005,7 +1005,9 @@ function renderMyPrs() {
     tr.append(el("td", "muted pr-repo", `${p.repo.split("/").pop()} #${p.number}`));
     // The review state rides along under the title, to keep the table narrow.
     const titleTd = el("td", "pr-title");
-    titleTd.append(el("div", null, p.title));
+    const name = el("div", "pr-name", p.title);
+    name.title = p.title;
+    titleTd.append(name);
     const tags = el("div", "pr-tags");
     tags.append(el("span", "badge review " + p.review_state, reviewText(p)));
     if (p.draft) tags.append(el("span", "badge", "draft"));

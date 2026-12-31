@@ -318,11 +318,15 @@ tr.beads-row > td { background: var(--panel); padding: 4px 8px 10px 44px; white-
 .badge.slack-link:hover { border-color: #b07ae0; color: #fff; }
 
 /* My PRs tab */
-table.prs td.pr-title { white-space: normal; font-weight: 600; width: 100%; }
+/* The title gets about two thirds of the room it used to and is cut with
+   an ellipsis (full title on hover), so Waiting on can show every name.
+   max-width: 0 lets the percentage width win in an auto layout table. */
+table.prs td.pr-title { font-weight: 600; width: 45%; max-width: 0; }
+table.prs .pr-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 table.prs .pr-tags { display: flex; gap: 6px; margin-top: 4px; font-weight: 400; }
 table.prs td.pr-repo { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
-table.prs .pr-wait { width: 120px; max-width: 120px; }
-table.prs td.pr-wait { font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+table.prs .pr-wait { min-width: 140px; }
+table.prs td.pr-wait { font-size: 12px; white-space: normal; line-height: 1.35; }
 table.prs .pr-age { width: 48px; text-align: right; }
 table.prs td.pr-age { color: var(--muted); font-variant-numeric: tabular-nums; }
 table.prs .pr-status { width: 84px; }
