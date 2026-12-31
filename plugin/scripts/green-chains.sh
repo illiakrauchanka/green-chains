@@ -40,7 +40,7 @@ find_bin() {
   return 1
 }
 
-install_hint='cargo install --force --git https://github.com/illiakrauchanka/green-chains'
+install_hint='cargo install --force --git https://github.com/illiakrauchanka/green-chains green-chains'
 
 bin=$(find_bin)
 
