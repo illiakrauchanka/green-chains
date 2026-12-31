@@ -189,3 +189,43 @@ fn pr_summary_is_stored_and_the_same_link_fills_it_in() {
         "Bumps the EKS cluster from 1.30 to 1.31"
     );
 }
+
+#[test]
+fn missed_deadlines_count_open_late_and_closed_late_threads() {
+    let mut s = Store::open_in_memory().unwrap();
+    let late_open = s
+        .open_thread(NewThread {
+            title: "Late and open".into(),
+            due: Some("2020-01-02".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let late_closed = s
+        .open_thread(NewThread {
+            title: "Closed late".into(),
+            due: Some("2020-01-03".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    s.finish_thread(late_closed.id, "done", "Shipped late")
+        .unwrap();
+    let in_time = s
+        .open_thread(NewThread {
+            title: "In time".into(),
+            due: Some("2099-01-02".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    s.finish_thread(in_time.id, "done", "Shipped").unwrap();
+    s.open_thread(thread("No deadline", None)).unwrap();
+
+    let j = board_json(&s, false);
+    let ids: Vec<i64> = j["missed_deadlines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, vec![late_open.id, late_closed.id]);
+    assert_eq!(j["threads"][0]["overdue"], true);
+}

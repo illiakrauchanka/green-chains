@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use anyhow::Result;
 use serde::Serialize;
 
-use crate::store::{Store, ThreadOut, now};
+use crate::store::{Store, ThreadOut, ThreadSummary, now};
 
 /// How many closed threads the board includes when asked for them.
 pub const CLOSED_LIMIT: usize = 30;
@@ -27,6 +27,9 @@ pub struct Board {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slots_left: Option<i64>,
     pub include_closed: bool,
+    /// Every thread that missed its deadline, open or closed, whatever
+    /// `include_closed` says. The app draws one kitten per thread.
+    pub missed_deadlines: Vec<ThreadSummary>,
     /// Open threads oldest first, so each keeps its slot, then closed
     /// threads newest first when `include_closed` is set.
     pub threads: Vec<BoardThread>,
@@ -71,6 +74,7 @@ impl Store {
             limit: open.limit,
             slots_left: open.slots_left,
             include_closed,
+            missed_deadlines: self.missed_deadlines()?,
             threads,
         })
     }

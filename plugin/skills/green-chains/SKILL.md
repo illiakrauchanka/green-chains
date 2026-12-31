@@ -13,6 +13,15 @@ The user does most of their work through Claude and will not log stages by hand,
 
 Every text you write into Green Chains is a thesis: one line, under about 10 words, no list, no filler, no explanation of how you got there. That covers resolutions, PR summaries, notes and titles. The user reads these at a glance. Good: "Resolved by product team without me". Too long: "The ticket was resolved by the product team while I was not involved, so there is nothing more to do here." The server refuses a resolution or summary over 120 characters and a note over 200.
 
+## Deadlines
+
+A deadline belongs to the whole thread, not to a bead. Set it with `due` on `open_thread`, or later with `set_deadline`.
+
+* When you open a thread and nobody named a date, ask the user once: "By what date is this needed?"
+* If the answer or the source is vague ("next week", "soon"), ask for the exact day and store that date, for example `2027-01-05`. A plain date means the end of that working day.
+* If the user says there is no deadline, leave it empty. Never guess a date.
+* When a new date comes up later, update it with `set_deadline`.
+
 ## Existing threads
 
 When the user talks about a thread that already exists, open or closed, find it with `search_threads` (a few words of the title) or `find_thread_by_ref`, and change that thread. Never open a new thread to record something about an existing one.

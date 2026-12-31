@@ -1160,7 +1160,7 @@ dependencies = [
 
 [[package]]
 name = "green-chains"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1175,7 +1175,7 @@ dependencies = [
 
 [[package]]
 name = "green-chains-app"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "green-chains",

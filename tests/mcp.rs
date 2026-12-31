@@ -43,6 +43,7 @@ async fn tools_work_over_mcp() -> anyhow::Result<()> {
         "people_wait_stats",
         "search_threads",
         "set_resolution",
+        "set_deadline",
         "delete_thread",
     ] {
         assert!(

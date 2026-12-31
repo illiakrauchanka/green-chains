@@ -21,11 +21,11 @@ fn migrations_apply_once_and_are_idempotent() {
     let dir = std::env::temp_dir().join(format!("gc-test-{}", std::process::id()));
     let path = dir.join("nested").join("gc.db");
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 7);
+    assert_eq!(s.schema_version().unwrap(), 8);
     assert_eq!(s.limit().unwrap(), Some(7));
     drop(s);
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 7);
+    assert_eq!(s.schema_version().unwrap(), 8);
     assert_eq!(s.thread_types().unwrap().len(), 4);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -548,5 +548,37 @@ fn delete_needs_the_exact_title_and_removes_everything() {
     assert!(
         s.delete_thread(dup.id, "Duplicate").is_err(),
         "already gone"
+    );
+}
+
+#[test]
+fn deadlines_belong_to_the_thread_and_flag_overdue() {
+    let mut s = Store::open_in_memory().unwrap();
+    // A plain date is the end of that working day, 18:00 Buenos Aires = 21:00 UTC.
+    let t = s
+        .open_thread(NewThread {
+            title: "Grafana access".into(),
+            due: Some("2099-01-06".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(t.due_at.as_deref(), Some("2099-01-06T21:00:00.000Z"));
+    assert_eq!(t.due.as_deref(), Some("Tue 6 Jan 18:00"));
+    assert!(!t.overdue);
+    let head = &s.list_open().unwrap().threads[0];
+    assert_eq!(head.due.as_deref(), Some("Tue 6 Jan 18:00"));
+
+    let t = s.set_deadline(t.id, Some("2020-01-02T10:00:00Z")).unwrap();
+    assert!(t.overdue);
+    assert!(s.list_open().unwrap().threads[0].overdue);
+
+    let t = s.set_deadline(t.id, None).unwrap();
+    assert!(t.due_at.is_none() && !t.overdue);
+    assert!(s.set_deadline(t.id, Some("next week")).is_err());
+
+    s.finish_thread(t.id, "done", "Shipped").unwrap();
+    assert!(
+        s.set_deadline(t.id, Some("2099-01-06")).is_err(),
+        "closed threads take no deadline"
     );
 }

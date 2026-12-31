@@ -74,6 +74,10 @@ People sit on beads, not on threads. Everyone involved in a thread is the union 
 
 `threads.resolution` (migration 0007) says how a closed thread ended, in one short line, for example "Resolved by product team without me". `finish_thread` requires it and also writes it as the last note of the bead that gets closed. Reopening a thread clears it. Resolutions and PR summaries are capped at 120 characters and a single bead note at 200, so they stay readable at a glance.
 
+### due_at
+
+`threads.due_at` (migration 0008) is the optional deadline of the whole thread, UTC. A plain date like `2027-01-05` is stored as the end of that working day in the work schedule's time zone. Claude sets it only from a concrete date the user or the source gave, and asks for the exact day when it hears something vague like "next week". Answers carry `due` (the deadline in the work time zone) and `overdue`.
+
 ### refs
 
 A ref is an external link with a `kind` (`ticket`, `slack`, `wiz`, `cve`, `pr`, `mr`, `doc` or `other`), a `url`, an optional `label` and an optional `summary`. The summary is one short plain sentence on what a PR or MR changes, for example "Bumps the EKS cluster from 1.30 to 1.31" (migration 0006). Nobody reads long MR descriptions, so the review request that the desktop app copies for a reviewer carries this sentence. Sending a link that the same thread or bead already has fills in its label or summary instead of adding a second copy.

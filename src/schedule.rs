@@ -161,6 +161,18 @@ impl Schedule {
         }
     }
 
+    /// The end of the working day on `day`, in the schedule's time zone.
+    pub fn end_of_day(&self, day: NaiveDate) -> DateTime<Utc> {
+        self.local(day, self.end)
+    }
+
+    /// A time in the schedule's zone for people, for example "Fri 2 Jan 18:00".
+    pub fn local_label(&self, at: DateTime<Utc>) -> String {
+        at.with_timezone(&self.tz)
+            .format("%a %-d %b %H:%M")
+            .to_string()
+    }
+
     fn local(&self, day: NaiveDate, t: NaiveTime) -> DateTime<Utc> {
         let naive = day.and_time(t);
         let local = self

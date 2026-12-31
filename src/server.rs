@@ -26,6 +26,10 @@ call find_thread_by_ref with its link first, then open_thread with the link as a
 * The task moves to the next stage (PR opened, approval asked, merged, applied): \
 add_bead, which closes the current bead as done and starts the next one.
 * The task is blocked on someone: update_bead with status waiting and waiting_on.
+* A deadline belongs to the whole thread (due on open_thread, or set_deadline). \
+When opening a thread with no known deadline, ask the user once by what date it is \
+needed. If the answer is vague (\"next week\"), ask for the exact day. If there is \
+no deadline, leave it empty. Never guess a date.
 * The task is finished or no longer needed: finish_thread with done or dropped \
 and a resolution, one short sentence on how it ended.
 * The user talks about a thread that already exists, open or closed: find it \
@@ -134,6 +138,20 @@ pub struct OpenThreadArgs {
     /// user or claude (the default). Marks who recorded it.
     #[serde(default)]
     pub created_by: Option<String>,
+    /// Deadline for the whole thread: a date like 2027-01-05 (end of that
+    /// working day) or an RFC 3339 time. Only a concrete date the user or
+    /// the source gave; never guess one.
+    #[serde(default)]
+    pub due: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetDeadlineArgs {
+    pub thread_id: i64,
+    /// A date like 2027-01-05 (end of that working day) or an RFC 3339
+    /// time. Leave out or empty to clear the deadline.
+    #[serde(default)]
+    pub due: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -350,6 +368,7 @@ impl GreenChains {
             refs: refs(a.refs),
             first_bead: a.first_bead.map(|b| bead(b, created_by.clone())),
             created_by,
+            due: a.due,
         };
         self.with_store(|s| s.open_thread(input))
     }
@@ -458,6 +477,18 @@ impl GreenChains {
         Parameters(a): Parameters<SearchThreadsArgs>,
     ) -> Result<String, String> {
         self.with_store(|s| s.search_threads(&a.query))
+    }
+
+    #[tool(
+        description = "Set, change or clear the deadline of an open thread. A deadline \
+        belongs to the whole thread. Use a concrete date the user gave; if they said \
+        something vague like \"next week\", ask for the exact day first."
+    )]
+    async fn set_deadline(
+        &self,
+        Parameters(a): Parameters<SetDeadlineArgs>,
+    ) -> Result<String, String> {
+        self.with_store(|s| s.set_deadline(a.thread_id, a.due.as_deref()))
     }
 
     #[tool(

@@ -39,6 +39,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0007_thread_resolution",
         include_str!("../migrations/0007_thread_resolution.sql"),
     ),
+    (
+        "0008_thread_due",
+        include_str!("../migrations/0008_thread_due.sql"),
+    ),
 ];
 
 /// The message the open thread limit triggers raise.
@@ -92,6 +96,8 @@ pub struct NewThread {
     pub refs: Vec<RefInput>,
     pub first_bead: Option<NewBead>,
     pub created_by: Option<String>,
+    /// Deadline: RFC 3339, or a plain date meaning the end of that working day.
+    pub due: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -189,6 +195,15 @@ pub struct ThreadOut {
     /// For a closed thread: one short sentence on how it ended.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution: Option<String>,
+    /// Deadline, UTC.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_at: Option<String>,
+    /// The deadline in the work time zone, for example "Fri 2 Jan 18:00".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
+    /// True when an open thread is past its deadline.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub overdue: bool,
     /// Total time from opening to closing, or to now while open, in
     /// working time.
     pub age: String,
@@ -225,6 +240,13 @@ pub struct HeadOut {
     pub bead_status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bead_started_at: Option<String>,
+    /// Deadline, UTC, and in the work time zone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub overdue: bool,
     /// How long the current bead has waited, in working time, for example "13h 20m".
     pub waited: String,
     pub hours_open: f64,
@@ -573,6 +595,15 @@ impl Store {
         let source = input.source.clone().unwrap_or_else(|| "other".into());
         check_enum("source", &source, THREAD_SOURCES)?;
         let created_by = check_created_by(input.created_by.as_deref())?.to_string();
+        let due = match input
+            .due
+            .as_deref()
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+        {
+            Some(d) => Some(parse_due(&self.schedule()?, d)?),
+            None => None,
+        };
 
         let result = self.write(|tx| {
             let type_id = match &input.thread_type {
@@ -591,9 +622,9 @@ impl Store {
             }
             let ts = now();
             tx.execute(
-                "INSERT INTO threads (title, thread_type_id, parent_bead_id, source, description, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
-                params![title, type_id, input.parent_bead_id, source, input.description, ts],
+                "INSERT INTO threads (title, thread_type_id, parent_bead_id, source, description, created_at, updated_at, due_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
+                params![title, type_id, input.parent_bead_id, source, input.description, ts, due],
             )?;
             let thread_id = tx.last_insert_rowid();
             for r in &input.refs {
@@ -790,7 +821,7 @@ impl Store {
         let sched = self.schedule()?;
         let mut stmt = self.conn.prepare(
             "SELECT h.thread_id, h.thread_title, tt.key, h.source, h.bead_id, h.bead_title,
-                    h.bead_status, h.bead_started_at, t.created_at
+                    h.bead_status, h.bead_started_at, t.created_at, t.due_at
              FROM thread_heads h
              JOIN threads t ON t.id = h.thread_id
              LEFT JOIN thread_types tt ON tt.id = t.thread_type_id",
@@ -807,6 +838,7 @@ impl Store {
                     r.get::<_, Option<String>>(6)?,
                     r.get::<_, Option<String>>(7)?,
                     r.get::<_, String>(8)?,
+                    r.get::<_, Option<String>>(9)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -822,6 +854,7 @@ impl Store {
             bead_status,
             started,
             created,
+            due_at,
         ) in rows
         {
             // A thread with no open bead has waited since its last change.
@@ -848,6 +881,9 @@ impl Store {
                 bead_title,
                 bead_status,
                 bead_started_at: started,
+                due: due_label(&sched, due_at.as_deref()),
+                overdue: is_overdue(due_at.as_deref(), true),
+                due_at,
                 waited: work_text(&sched, hours),
                 hours_open: hours,
                 waited_wall: human_duration(wall),
@@ -912,7 +948,8 @@ impl Store {
             .conn
             .query_row(
                 "SELECT t.id, t.title, tt.key, t.source, t.status, t.description, t.created_at,
-                        t.updated_at, t.closed_at, t.parent_bead_id, t.thread_type_id, t.resolution
+                        t.updated_at, t.closed_at, t.parent_bead_id, t.thread_type_id, t.resolution,
+                        t.due_at
                  FROM threads t LEFT JOIN thread_types tt ON tt.id = t.thread_type_id
                  WHERE t.id = ?1",
                 [thread_id],
@@ -930,6 +967,7 @@ impl Store {
                         r.get::<_, Option<i64>>(9)?,
                         r.get::<_, Option<i64>>(10)?,
                         r.get::<_, Option<String>>(11)?,
+                        r.get::<_, Option<String>>(12)?,
                     ))
                 },
             )
@@ -948,6 +986,7 @@ impl Store {
             parent_bead_id,
             type_id,
             resolution,
+            due_at,
         ) = row;
 
         let mut stmt = self.conn.prepare(
@@ -1041,6 +1080,7 @@ impl Store {
             sched_hours(&sched, &created_at, closed_at.as_deref()),
         );
         let age_wall = human_duration(hours_between(&created_at, closed_at.as_deref()));
+        let is_open = status == "open";
         Ok(ThreadOut {
             id,
             title,
@@ -1052,6 +1092,9 @@ impl Store {
             updated_at,
             closed_at,
             resolution,
+            due: due_label(&sched, due_at.as_deref()),
+            overdue: is_overdue(due_at.as_deref(), is_open),
+            due_at,
             age,
             age_wall,
             time_basis: sched.describe().basis,
@@ -1100,6 +1143,41 @@ impl Store {
             .into_iter()
             .filter(|t| t.title.to_lowercase().contains(&needle))
             .collect())
+    }
+
+    /// Threads that missed their deadline: still open past it, or closed
+    /// after it. Oldest deadline first.
+    pub fn missed_deadlines(&self) -> Result<Vec<ThreadSummary>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id, t.title, tt.key, t.source, t.status FROM threads t
+             LEFT JOIN thread_types tt ON tt.id = t.thread_type_id
+             WHERE t.due_at IS NOT NULL
+               AND ((t.status = 'open' AND t.due_at < ?1) OR (t.status <> 'open' AND t.closed_at > t.due_at))
+             ORDER BY t.due_at",
+        )?;
+        Ok(stmt
+            .query_map([now()], summary_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Set, change or clear (None or empty) the deadline of an open thread.
+    pub fn set_deadline(&mut self, thread_id: i64, due: Option<&str>) -> Result<ThreadOut> {
+        let due = match due.map(str::trim).filter(|d| !d.is_empty()) {
+            Some(d) => Some(parse_due(&self.schedule()?, d)?),
+            None => None,
+        };
+        self.write(|tx| {
+            let current = thread_status(tx, thread_id)?;
+            if current != "open" {
+                bail!("thread {thread_id} is {current}; deadlines are for open threads");
+            }
+            tx.execute(
+                "UPDATE threads SET due_at = ?2, updated_at = ?3 WHERE id = ?1",
+                params![thread_id, due, now()],
+            )?;
+            Ok(())
+        })?;
+        self.show_thread(thread_id)
     }
 
     /// Set or change the resolution of a closed thread.
@@ -1395,6 +1473,28 @@ fn check_short(field: &str, text: &str, max: usize) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// A deadline in the schema's format. A plain date (2027-01-02) means the
+/// end of that working day in the work time zone.
+fn parse_due(sched: &Schedule, input: &str) -> Result<String> {
+    let input = input.trim();
+    if let Ok(day) = chrono::NaiveDate::parse_from_str(input, "%Y-%m-%d") {
+        return Ok(sched
+            .end_of_day(day)
+            .to_rfc3339_opts(SecondsFormat::Millis, true));
+    }
+    normalize_time(input).map_err(|_| {
+        anyhow!("'{input}' is not a deadline; use a date like 2027-01-02 or an RFC 3339 time")
+    })
+}
+
+fn due_label(sched: &Schedule, due_at: Option<&str>) -> Option<String> {
+    due_at.and_then(parse_time).map(|d| sched.local_label(d))
+}
+
+fn is_overdue(due_at: Option<&str>, open: bool) -> bool {
+    open && due_at.and_then(parse_time).is_some_and(|d| d < Utc::now())
 }
 
 /// Trimmed text, or nothing when it is empty.

@@ -463,6 +463,11 @@ fn open_summary(store: &Store) -> Option<(String, i64)> {
             (Some(b), _) => s.push_str(&format!(" at \"{b}\", active for {}", t.waited)),
             (None, _) => s.push_str(&format!(", no open bead, idle for {}", t.waited)),
         }
+        match (&t.due, t.overdue) {
+            (Some(d), true) => s.push_str(&format!(", OVERDUE since {d}")),
+            (Some(d), false) => s.push_str(&format!(", due {d}")),
+            _ => {}
+        }
     }
     Some((s, open.open))
 }

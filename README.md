@@ -55,7 +55,7 @@ The plugin finds the binary on `PATH` and also in `~/.cargo/bin`, `$CARGO_HOME/b
 
 | Part | What it does |
 | --- | --- |
-| MCP server | The sixteen tools listed below, as `mcp__plugin_green-chains_green-chains__*` |
+| MCP server | The seventeen tools listed below, as `mcp__plugin_green-chains_green-chains__*` |
 | Session start hook | Tells Claude which threads are open, where each one stopped and who it waits on, and lists commits or PRs from earlier sessions that never made it onto a thread |
 | Prompt hook | When a prompt contains a PR, MR, Slack, Jira, Wiz, CVE or issue link, tells Claude whether a thread already has it |
 | Bash hook | After `git commit`, `git push`, `gh pr create` or `merge`, `glab mr create` or `merge`, `terraform`, `tofu` or `terragrunt` `apply` or `destroy`, `helm upgrade` or `install` and `kubectl apply`, tells Claude what ran, in which repo and branch, with the PR or MR link, and which thread already carries that link |
@@ -104,6 +104,7 @@ The database lives at `~/.green-chains/green-chains.db` and is created on first 
 | `get_work_schedule` | The working hours that durations are counted in. |
 | `set_work_schedule` | Changes the time zone, working days, start or end of the working day, or turns working hours off. |
 | `search_threads` | Finds open or closed threads by a few words of the title, so Claude changes the right thread instead of opening a new one. |
+| `set_deadline` | Sets, changes or clears the deadline of an open thread. `open_thread` takes `due` too. A plain date means the end of that working day. |
 | `set_resolution` | Sets or changes the resolution of a closed thread. |
 | `delete_thread` | Deletes a thread, for example a duplicate. Needs the exact title as a check, and Claude asks you first. |
 | `people_wait_stats` | Who your beads waited on: per person the number of waits, total, average and longest wait in working time, and open waits now. Optional `days`. |
@@ -134,7 +135,7 @@ The hook code is in `src/hook.rs`, the plugin in `plugin/`, and the marketplace 
 
 ![Green Chains desktop app](assets/app.png)
 
-A small [Tauri](https://tauri.app) app shows your threads the way the picture above does: each open thread hangs from the rail as a strand, done beads are green, the current bead glows (amber when it waits on someone, with their name), and the usual next stages are dashed. Free slots up to the limit of seven are dimmed. Click a thread or a bead for its working time, wall time, notes, people and links; links open in your browser. Every title, note and link has a copy button, a thread has "Copy summary" for Slack, and a bead that waits on someone has a ready request to copy, for example "Hi Alex, could you please review and approve my PR: Bumps the EKS cluster from 1.30 to 1.31." with the PR and ticket links under it. The sentence is the PR link's `summary`, which Claude writes from the diff. "Show closed" adds the last 30 closed threads, each with its resolution under the description. The People tab ranks who your beads waited on, in working hours, slowest first, for the last 7, 30 or 90 days or all time; click a name to see every bead that waited on them. The window rereads the database every 3 seconds, so beads that Claude writes show up on their own. The app only reads.
+A small [Tauri](https://tauri.app) app shows your threads the way the picture above does: each open thread hangs from the rail as a strand, done beads are green, the current bead glows (amber when it waits on someone, with their name), and the usual next stages are dashed. A thread with a deadline ends in a red line with a hatched tag, amber within a day and solid red once overdue. Free slots up to the limit of seven are dimmed. Click a thread or a bead for its working time, wall time, notes, people and links; links open in your browser. Every title, note and link has a copy button, a thread has "Copy summary" for Slack, and a bead that waits on someone has a ready request to copy, for example "Hi Alex, could you please review and approve my PR: Bumps the EKS cluster from 1.30 to 1.31." with the PR and ticket links under it. The sentence is the PR link's `summary`, which Claude writes from the diff. "Show closed" adds the last 30 closed threads, each with its resolution under the description. The People tab ranks who your beads waited on, in working hours, slowest first, for the last 7, 30 or 90 days or all time; click a name to see every bead that waited on them. The window rereads the database every 3 seconds, so beads that Claude writes show up on their own. The app only reads.
 
 It uses the system WebView, so it is a few megabytes, and it reads the same database as the MCP server (`--db`, then `GREEN_CHAINS_DB`, then `~/.green-chains/green-chains.db`). An app started from Finder does not see `GREEN_CHAINS_DB` from your shell profile, so keep the default path or pass `--db`.
 

@@ -304,6 +304,7 @@ function threadSummary(t) {
   const head = [t.thread_type, t.status !== "open" ? t.status : null].filter(Boolean).join(", ");
   if (head) lines[0] += ` (${head})`;
   if (t.status !== "open" && t.resolution) lines.push(`Resolution: ${t.resolution}`);
+  if (t.status === "open" && t.due_at) lines.push(dueText(t).replace(/^./, (c) => c.toUpperCase()));
   if (t.status === "open" && t.waited) {
     const who = t.waiting_on && t.waiting_on.length ? `, waiting on ${t.waiting_on.join(", ")}` : "";
     lines.push(`Current stage waited ${t.waited} working, ${t.waited_wall} wall${who}`);
@@ -347,6 +348,21 @@ function timeText(b) {
   return work === wall ? work : `${work} work · ${wall} wall`;
 }
 
+// "soon" within a day of the deadline, "overdue" past it, for open threads.
+function dueState(t) {
+  if (!t.due_at || t.status !== "open") return null;
+  const left = new Date(t.due_at).getTime() - Date.now();
+  if (left < 0) return "overdue";
+  if (left < 24 * 3600e3) return "soon";
+  return "later";
+}
+
+function dueText(t) {
+  const d = new Date(t.due_at);
+  const day = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  return dueState(t) === "overdue" ? `overdue since ${day}` : `due ${day}`;
+}
+
 function isSelected(threadId, beadId) {
   const s = state.selected;
   return s && s.thread === threadId && (s.bead || null) === (beadId || null);
@@ -377,6 +393,7 @@ function render() {
     meter.append(s);
   }
   meter.append(el("span", "label", limit ? `${open.length} of ${limit} open` : `${open.length} open`));
+  drawKills(b.missed_deadlines || []);
 
   // Open strands plus dimmed free slots.
   const strands = $("strands");
@@ -401,6 +418,38 @@ function render() {
   renderDetail();
 }
 
+// Kill marks, like on a fighter's fuselage: one small kitten per thread
+// that missed its deadline.
+function kitten() {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "11");
+  svg.setAttribute("height", "11");
+  svg.setAttribute("aria-hidden", "true");
+  const parts = [
+    ["path", { d: "M2.5 6.5 L3.2 1.8 L6.2 4.4 Q8 3.9 9.8 4.4 L12.8 1.8 L13.5 6.5 Q14.5 13.8 8 14 Q1.5 13.8 2.5 6.5 Z", fill: "currentColor" }],
+    ["path", { d: "M4.9 7.3 l1.8 1.8 M6.7 7.3 l-1.8 1.8 M9.3 7.3 l1.8 1.8 M11.1 7.3 l-1.8 1.8", stroke: "var(--bg)", "stroke-width": "1.1", "stroke-linecap": "round", fill: "none" }],
+    ["path", { d: "M7.2 10.6 Q8 11.4 8.8 10.6", stroke: "var(--bg)", "stroke-width": "0.9", fill: "none", "stroke-linecap": "round" }],
+  ];
+  for (const [tag, attrs] of parts) {
+    const n = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    svg.append(n);
+  }
+  return svg;
+}
+
+function drawKills(missed) {
+  const box = $("kills");
+  box.replaceChildren();
+  if (!missed.length) return;
+  const shown = missed.slice(0, 20);
+  for (let i = 0; i < shown.length; i++) box.append(kitten());
+  if (missed.length > shown.length) box.append(el("span", "more", `+${missed.length - shown.length}`));
+  const n = missed.length;
+  box.title = `${n} deadline${n === 1 ? "" : "s"} missed:\n` + missed.map((t) => `${t.title} (${t.status})`).join("\n");
+}
+
 function drawStrand(t, overLimit) {
   const s = el("div", "strand");
   if (overLimit) s.classList.add("over");
@@ -421,6 +470,7 @@ function drawStrand(t, overLimit) {
   }
   if (t.status !== "open") meta.append(el("span", null, "took " + t.age));
   if (t.waiting_on && t.waiting_on.length) meta.append(el("span", "waits", "on " + t.waiting_on.join(", ")));
+  if (t.due_at && t.status === "open") meta.append(el("span", "badge due " + dueState(t), dueText(t)));
   card.append(meta);
   if (t.status !== "open" && t.resolution) card.append(el("div", "resolution-line", t.resolution));
   card.title = `${t.title}\nOpen for ${t.age} working, ${t.age_wall} wall`;
@@ -441,6 +491,14 @@ function drawStrand(t, overLimit) {
     }
   }
   s.append(cord);
+  if (t.due_at && t.status === "open") {
+    // The deadline hangs at the end of the strand: a red line across it with
+    // a hatched tag, amber within a day, solid red once it has passed.
+    const line = el("div", "deadline " + dueState(t));
+    line.append(el("span", "deadline-tag", dueText(t)));
+    line.title = "Deadline " + (t.due || new Date(t.due_at).toLocaleString());
+    s.append(line);
+  }
   return s;
 }
 
@@ -529,6 +587,7 @@ function renderDetail() {
     row("Took", t.status !== "open" ? `${t.age} working, ${t.age_wall} wall` : null);
     row("Head waited", t.waited ? `${t.waited} working, ${t.waited_wall} wall` : null);
     row("Waiting on", (t.waiting_on || []).join(", "));
+    row("Deadline", t.due_at ? `${fmtTime(t.due_at)}${dueState(t) === "overdue" ? " (overdue)" : ""}` : null);
     row("Opened", fmtTime(t.created_at));
     row("Closed", fmtTime(t.closed_at));
     row("Beads", String((t.beads || []).length));
@@ -657,7 +716,7 @@ function demoBoard(includeClosed) {
         refs: [{ id: 1, kind: "pr", url: "https://example.com/pr/42", label: "PR 42", summary: "Bumps the EKS cluster from 1.30 to 1.31" }],
         notes: "Pinged in Slack twice",
       }),
-    ], { waited: "8h", waited_wall: "20h", waiting_on: ["marta"],
+    ], { waited: "8h", waited_wall: "20h", waiting_on: ["marta"], due_at: new Date(Date.now() + 5 * 3600e3).toISOString(),
          suggested_next_stages: [{ position: 4, key: "apply", name: "Apply to prod" }] }),
     th(2, "Wiz: public S3 bucket", "security", "wiz", [
       bead(4, 1, "Triage", "done", 30, 28),
@@ -679,6 +738,7 @@ function demoBoard(includeClosed) {
     ], { status: "done", closed_at: iso(70), age: "9h", age_wall: "1d 6h", resolution: "Merged and applied in prod" }));
   }
   return Promise.resolve({
+    missed_deadlines: [{ id: 9, title: "Old ticket", status: "done", source: "ticket" }, { id: 10, title: "Wiz finding", status: "open", source: "wiz" }],
     generated_at: new Date().toISOString(), time_basis: "working hours only (sample)",
     open: 4, limit: 7, slots_left: 3, include_closed: includeClosed, threads,
   });

@@ -211,3 +211,23 @@ tr.beads-row > td { background: var(--panel); padding: 4px 8px 10px 44px; white-
 .detail .resolution-head { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; }
 .detail .resolution-head h4 { margin: 0; }
 .detail .resolution-head + .notes-wrap, .detail .resolution-head + .muted { margin-bottom: 14px; }
+
+/* Deadlines */
+.badge.due.later { color: #ff9a8c; border-color: #7a3027; }
+.badge.due.soon { color: var(--wait); border-color: #7a5320; }
+.badge.due.overdue { color: #fff; background: #b8382b; border-color: #b8382b; }
+.deadline { position: relative; height: 2px; margin: 10px 0 18px; background: #e0473a; border-radius: 1px; }
+.deadline.soon { background: var(--wait); }
+.deadline.overdue { height: 3px; background: #ff3b2f; box-shadow: 0 0 8px rgba(255,59,47,.6); }
+.deadline-tag {
+  position: absolute; left: 10px; top: 6px; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;
+  color: #ffd9d4; border: 1px solid #e0473a;
+  background: repeating-linear-gradient(135deg, rgba(224,71,58,.35) 0 6px, rgba(224,71,58,.1) 6px 12px);
+}
+.deadline.soon .deadline-tag {
+  color: #ffe9c2; border-color: var(--wait);
+  background: repeating-linear-gradient(135deg, rgba(242,181,67,.4) 0 6px, rgba(242,181,67,.1) 6px 12px);
+}
+.deadline.overdue .deadline-tag { color: #fff; background: #d23a2d; border-color: #ff3b2f; }
+.kills { display: flex; align-items: center; gap: 1px; color: #c98b8b; cursor: default; }
+.kills .more { margin-left: 4px; color: var(--muted); font-size: 11px; }
