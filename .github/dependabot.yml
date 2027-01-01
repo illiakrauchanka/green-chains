@@ -1,0 +1,11 @@
+# Opens a PR once a week when a GitHub Action pinned in .github/workflows has
+# a newer release, with the new commit SHA and its tag in the comment.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
