@@ -289,7 +289,7 @@ The full description of every table, state and rule is in [docs/data-model.md](d
 Two GitHub Actions workflows live in `.github/workflows`:
 
 * `ci.yml` builds the workspace and runs the tests on Ubuntu on every push to `main` and on pull requests.
-* `release.yml` builds the app and the MCP server on macOS (Apple silicon and Intel), Windows and Ubuntu, and publishes a GitHub Release with notes taken from the version's section in [UPDATING.md](UPDATING.md) plus the commits since the previous tag. The release stays a draft until every build has uploaded its files.
+* `release.yml` builds the app and the MCP server on macOS (Apple silicon and Intel), Windows and Ubuntu, and publishes a GitHub Release with notes taken from the version's section in [UPDATING.md](UPDATING.md) plus the commits since the previous tag. The release stays a draft until every build has finished. The workflow token is read only; only the job that creates the draft and the job that uploads the files and publishes get `contents: write`, and the build jobs hand their files over as workflow artifacts.
 
 To release, bump the version in `Cargo.toml`, `app/src-tauri/Cargo.toml` and `app/src-tauri/tauri.conf.json`, add its section to UPDATING.md, push to `main`, then push a tag with the same version:
 
