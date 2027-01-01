@@ -2,7 +2,7 @@
 
 Steps for updating Green Chains on a machine where it is already installed. Written so that Claude Code can follow them one by one after `git pull`. Run every command from any folder; none of them needs this checkout.
 
-Current version: **0.11.2** (see `version` in `Cargo.toml`).
+Current version: **0.12.0** (see `version` in `Cargo.toml`).
 
 ## 1. Update the MCP server binary
 
@@ -33,6 +33,13 @@ green-chains-app
 If you use the bundled `Green Chains.app` from `/Applications` instead, rebuild it as the README describes under Desktop app and copy it over the old one.
 
 ## 4. Notes for this version
+
+### 0.12.0
+
+* Only the app changed. Run step 3 (update and start the desktop app). Steps 1 and 2 are optional; nothing in the database or the MCP server changed.
+* Status bar, middle: a corporate English phrase of the hour (low hanging fruit, circle back, move the needle and about 200 more, built into the app, no network). It changes every hour in a shuffled order, so no phrase comes twice in a row and all of them come once before any repeats. Hover the phrase to open a card above it with what it means, when to use it and an example. A long phrase ends with an ellipsis instead of running into the two sides.
+* Status bar, left: a clock icon and the short schedule, for example `Mon-Fri 9-18`, instead of the whole "working hours only ..." line. The time zone is left out; hover it for the full text. The database path on the right stays.
+* Repo feed: hover "N repos" to see the URL of every watched repo, one per line, with space between them.
 
 ### 0.11.2
 

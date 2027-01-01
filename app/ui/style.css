@@ -148,9 +148,31 @@ main { flex: 1; overflow: auto; padding: 18px 20px 30px; min-width: 0; }
 .detail .person { display: inline-block; margin: 0 6px 6px 0; }
 
 .bottom {
-  display: flex; justify-content: space-between; gap: 20px; padding: 6px 20px;
+  display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 6px 20px;
   border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; background: var(--panel);
+  white-space: nowrap;
 }
+.bottom #basis { flex: none; display: inline-flex; align-items: center; gap: 5px; cursor: default; }
+.bottom #basis .clock { flex: none; }
+.bottom #dbpath { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Jargon of the hour: takes only the free space between the two sides and
+   ends with an ellipsis instead of running into them. */
+.jargon { flex: 1 1 0; min-width: 0; position: relative; display: flex; justify-content: center; }
+.jargon-text {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; cursor: help;
+  color: var(--done-hi); font-style: italic;
+}
+.jargon-pop {
+  display: none; position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: min(360px, 90vw); white-space: normal; text-align: left; z-index: 50;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+  color: var(--text); font-size: 12px; line-height: 1.45; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.jargon-text:hover + .jargon-pop { display: block; }
+.jargon-pop .jp-phrase { font-weight: 600; color: var(--done-hi); margin-bottom: 4px; }
+.jargon-pop .jp-when { color: var(--muted); margin-top: 4px; }
+.jargon-pop .jp-example { font-style: italic; margin-top: 4px; }
 .empty-state { color: var(--muted); padding: 30px 0; text-align: center; }
 
 /* Copy buttons */
@@ -245,6 +267,18 @@ tr.beads-row > td { background: var(--panel); padding: 4px 8px 10px 44px; white-
 .feed-status { padding: 0 12px 8px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--line); }
 .feed-error { color: var(--danger); overflow-wrap: anywhere; }
 .feed-empty { color: var(--muted); line-height: 1.4; }
+.repos-count { position: relative; }
+.repos-label { cursor: help; text-decoration: underline dotted; text-underline-offset: 2px; }
+.repos-pop {
+  display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 50;
+  width: 262px; max-height: 50vh; overflow-y: auto;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+  color: var(--text); font-size: 12px; line-height: 1.5; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+}
+.repos-count:hover .repos-pop { display: block; }
+.repos-pop-head { color: var(--muted); margin-bottom: 4px; }
+.repos-pop-row { overflow-wrap: anywhere; margin-bottom: 1.5em; }
+.repos-pop-row:last-child { margin-bottom: 0; }
 .feed-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 12px; scroll-behavior: smooth; }
 .feed-list > :first-child { margin-top: auto; }
 .feed-item { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; cursor: pointer; }

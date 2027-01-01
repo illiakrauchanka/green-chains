@@ -142,7 +142,7 @@ function renderPeople() {
   const period = st.days ? `the last ${st.days} days` : "all time";
   $("people-note").textContent =
     `Open and closed threads, ${period}. A wait is a bead marked as waiting on someone, counted from the bead's start. Times: ${st.time_basis}.`;
-  $("basis").textContent = "Times: " + st.time_basis;
+  setBasis(st.time_basis);
   const copyBox = $("people-copy");
   copyBox.replaceChildren();
   if (st.people.length) copyBox.append(copyButton(() => peopleText(st), "list", "Copy list"));
@@ -296,7 +296,7 @@ function renderDashboard() {
   $("dash-title").textContent = `What you improved, ${periodText(d.days)}`;
   $("dash-note").textContent =
     `Threads finished as done in ${periodText(d.days)}. Improvement is a lasting change to a system, toil is routine upkeep. Claude sets both, with the area each thread touched.`;
-  $("basis").textContent = "Times: " + d.time_basis;
+  setBasis(d.time_basis);
   const copyBox = $("dash-copy");
   copyBox.replaceChildren();
   if (t.done || t.in_progress) copyBox.append(copyButton(() => dashText(d), "report", "Copy report"));
@@ -631,7 +631,7 @@ function render() {
     else cs.append(el("div", "empty-state", "Nothing closed yet."));
   }
 
-  $("basis").textContent = "Times: " + b.time_basis;
+  setBasis(b.time_basis);
   $("dbpath").textContent = b.db_path ? "Database: " + b.db_path : "Sample data (not running in the app)";
   renderDetail();
 }
@@ -965,7 +965,7 @@ function renderMyPrs() {
   const pad = (n) => String(n).padStart(2, "0");
   const status = $("prs-status");
   status.replaceChildren();
-  $("basis").textContent = "Ages: wall clock, from when the PR was opened";
+  setBasis(null, "wall clock", "Ages count wall clock time, from when the PR was opened");
   if (!d.sources.length) {
     status.append(el("div", null, `Not fetched yet. It runs every day at ${pad(d.poll_hour)}:00 while the app is open, or press Check now.`));
   } else {
@@ -1041,6 +1041,7 @@ function isPrTab() {
 }
 
 function tick() {
+  showJargon();
   const u = $("updated");
   if (isPrTab()) {
     const polled = state.prs && state.prs.sources.map((s) => s.last_polled_at).filter(Boolean).sort().pop();
@@ -1050,6 +1051,80 @@ function tick() {
   if (!state.lastOk) { u.textContent = ""; return; }
   const s = Math.round((Date.now() - state.lastOk) / 1000);
   u.textContent = s < 2 ? "updated just now" : `updated ${s}s ago`;
+}
+
+// --- status bar -------------------------------------------------------------
+
+const DAY_SHORT = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
+const DAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+// "working hours only, mon tue wed thu fri 09:00 to 18:00 America/..." becomes
+// "Mon-Fri 9-18". The time zone is left out of the bar; the hover has it all.
+function shortBasis(basis) {
+  const m = /^working hours only, ([a-z ]+?) (\d\d):(\d\d) to (\d\d):(\d\d)/.exec(basis || "");
+  if (!m) {
+    if (/^wall clock/.test(basis || "")) return "wall clock";
+    if (/^working hours only/.test(basis || "")) return "working hours";
+    return basis || "";
+  }
+  const days = m[1].split(" ").filter((d) => DAY_SHORT[d]);
+  const idx = days.map((d) => DAY_ORDER.indexOf(d));
+  const runs = [];
+  idx.forEach((i) => {
+    const last = runs[runs.length - 1];
+    if (last && i === last[1] + 1) last[1] = i; else runs.push([i, i]);
+  });
+  const dayText = runs.map(([a, b]) => {
+    const A = DAY_SHORT[DAY_ORDER[a]], B = DAY_SHORT[DAY_ORDER[b]];
+    return a === b ? A : b === a + 1 ? A + " " + B : A + "-" + B;
+  }).join(" ");
+  const t = (h, mm) => String(Number(h)) + (mm === "00" ? "" : ":" + mm);
+  return `${dayText} ${t(m[2], m[3])}-${t(m[4], m[5])}`;
+}
+
+function setBasis(basis, short, full) {
+  const box = $("basis");
+  box.replaceChildren(clockIcon(), document.createTextNode(short || shortBasis(basis)));
+  box.title = full || "Times count " + basis;
+}
+
+function clockIcon() {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "11");
+  svg.setAttribute("height", "11");
+  svg.setAttribute("class", "clock");
+  svg.setAttribute("aria-hidden", "true");
+  const c = document.createElementNS(SVG_NS, "circle");
+  c.setAttribute("cx", "8"); c.setAttribute("cy", "8"); c.setAttribute("r", "6.5");
+  const h = document.createElementNS(SVG_NS, "path");
+  h.setAttribute("d", "M8 4.5V8l2.5 1.5");
+  for (const n of [c, h]) {
+    n.setAttribute("fill", "none"); n.setAttribute("stroke", "currentColor");
+    n.setAttribute("stroke-width", "1.5"); n.setAttribute("stroke-linecap", "round");
+    svg.append(n);
+  }
+  return svg;
+}
+
+// Corporate jargon of the hour (list in jargon.js). Only the phrase sits in
+// the bar; hovering it opens a card above with the meaning, when to use it
+// and an example.
+let jargonShown = null;
+function showJargon() {
+  if (typeof jargonFor !== "function") return;
+  const j = jargonFor(new Date());
+  if (j === jargonShown) return;
+  jargonShown = j;
+  const [phrase, meaning, when, example] = j;
+  $("jargon-text").textContent = phrase;
+  const pop = $("jargon-pop");
+  pop.replaceChildren(
+    el("div", "jp-phrase", phrase),
+    el("div", "jp-meaning", meaning),
+    el("div", "jp-when", "When: " + when),
+    el("div", "jp-example", "\u201c" + example + "\u201d"),
+  );
 }
 
 // --- repo feed ----------------------------------------------------------------
@@ -1092,7 +1167,19 @@ function renderFeed() {
     status.append(el("div", "feed-empty", 'No repos yet. Tell Claude Code, for example: "Watch https://github.com/org/repo in Green Chains".'));
   } else {
     const polled = f.repos.map((r) => r.last_polled_at).filter(Boolean).sort().pop();
-    status.append(el("div", "muted", `${f.repos.length} repo${f.repos.length === 1 ? "" : "s"} · every ${f.poll_minutes} min${polled ? " · checked " + ago(polled) : " · not checked yet"}`));
+    // Hovering "N repos" lists every repo the feed watches.
+    const line = el("div", "muted");
+    const count = el("span", "repos-count");
+    count.append(el("span", "repos-label", `${f.repos.length} repo${f.repos.length === 1 ? "" : "s"}`));
+    const pop = el("div", "repos-pop");
+    pop.setAttribute("role", "tooltip");
+    pop.append(el("div", "repos-pop-head", "Watched repos"));
+    for (const r of [...f.repos].sort((a, b) => a.path.localeCompare(b.path))) {
+      pop.append(el("div", "repos-pop-row", (r.base_url || "").replace(/\/+$/, "") + "/" + r.path));
+    }
+    count.append(pop);
+    line.append(count, document.createTextNode(` · every ${f.poll_minutes} min${polled ? " · checked " + ago(polled) : " · not checked yet"}`));
+    status.append(line);
     for (const r of f.repos) {
       if (r.last_error) status.append(el("div", "feed-error", `${r.path}: ${r.last_error}`));
     }
