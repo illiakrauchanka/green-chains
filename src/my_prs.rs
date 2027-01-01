@@ -221,6 +221,14 @@ pub fn github_my_pr(
     ci: Option<String>,
     me: &str,
 ) -> Option<NewMyPr> {
+    // GitHub's search index lags behind: a PR closed a minute ago can still
+    // come back from an is:open search. The single PR is always current.
+    if pr
+        .and_then(|p| str_at(p, &["state"]))
+        .is_some_and(|st| st != "open")
+    {
+        return None;
+    }
     let repo = repo_from_api_url(str_at(item, &["repository_url"])?)?;
     let (approved_by, changes_by) = github_reviews(reviews, me);
     let mut waiting_on = Vec::new();
@@ -260,6 +268,9 @@ pub fn github_my_pr(
 /// An MR from GitLab: the list item (or single MR, which also has
 /// head_pipeline) and its approvals.
 pub fn gitlab_my_mr(mr: &Value, approvals: Option<&Value>) -> Option<NewMyPr> {
+    if str_at(mr, &["state"]).is_some_and(|st| st != "opened") {
+        return None;
+    }
     let full_ref = str_at(mr, &["references", "full"])?;
     let repo = full_ref.split('!').next()?.to_string();
     let approved_by: Vec<String> = list(approvals.and_then(|a| a.get("approved_by")))

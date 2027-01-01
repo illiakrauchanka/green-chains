@@ -1032,6 +1032,35 @@ function renderMyPrs() {
   }
 }
 
+// Check now asks GitHub and GitLab right away. A fetch takes a few calls
+// per PR, so the list is reread every 2 seconds until every host shows a
+// fetch that started after the click, and the button says so meanwhile.
+let prsChecking = false;
+async function checkPrsNow() {
+  if (prsChecking) return;
+  const tauri = window.__TAURI__;
+  if (!tauri || !tauri.core) return;
+  prsChecking = true;
+  const btn = $("prs-poll");
+  btn.textContent = "Fetching from GitHub…";
+  btn.disabled = true;
+  const since = new Date().toISOString();
+  await tauri.core.invoke("poll_my_prs_now");
+  const deadline = Date.now() + 120000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 2000));
+    try {
+      const d = await tauri.core.invoke(state.tab === "nya" ? "review_prs" : "my_prs");
+      const done = d.sources.length && d.sources.every((s) => s.last_polled_at && s.last_polled_at >= since);
+      if (done) break;
+    } catch (e) { /* the next reread shows the error */ }
+  }
+  btn.textContent = "Check now";
+  btn.disabled = false;
+  prsChecking = false;
+  refresh();
+}
+
 // --- clock and wiring -----------------------------------------------------------
 
 // My PRs and NYA only change when GitHub or GitLab is asked, at the daily
@@ -1268,12 +1297,7 @@ function start() {
   $("tab-dashboard").addEventListener("click", () => setTab("dashboard"));
   $("tab-prs").addEventListener("click", () => setTab("prs"));
   $("tab-nya").addEventListener("click", () => setTab("nya"));
-  $("prs-poll").addEventListener("click", () => {
-    const tauri = window.__TAURI__;
-    if (tauri && tauri.core) tauri.core.invoke("poll_my_prs_now");
-    $("prs-poll").textContent = "Checking…";
-    setTimeout(() => { $("prs-poll").textContent = "Check now"; refresh(); }, 15000);
-  });
+  $("prs-poll").addEventListener("click", checkPrsNow);
   const period = $("period");
   period.value = state.period;
   period.addEventListener("change", () => {

@@ -24,8 +24,20 @@ fn jargon_list_is_complete_and_clean() {
     for e in &list {
         assert_eq!(e.len(), 4, "phrase, meaning, when, example: {e:?}");
         assert!(e.iter().all(|s| !s.trim().is_empty()), "empty field: {e:?}");
-        assert!(e.iter().all(|s| !s.contains('\u{2014}') && !s.contains('\u{2013}')), "long dash in {e:?}");
-        assert!(e[0].chars().count() <= 30, "phrase too long for the bar: {}", e[0]);
-        assert!(seen.insert(e[0].to_lowercase()), "duplicate phrase: {}", e[0]);
+        assert!(
+            e.iter()
+                .all(|s| !s.contains('\u{2014}') && !s.contains('\u{2013}')),
+            "long dash in {e:?}"
+        );
+        assert!(
+            e[0].chars().count() <= 30,
+            "phrase too long for the bar: {}",
+            e[0]
+        );
+        assert!(
+            seen.insert(e[0].to_lowercase()),
+            "duplicate phrase: {}",
+            e[0]
+        );
     }
 }

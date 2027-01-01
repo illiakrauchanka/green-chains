@@ -242,3 +242,22 @@ fn upgrading_from_schema_11_keeps_my_prs() {
     drop(s);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn drops_prs_closed_after_the_search_index_saw_them() {
+    let item = json!({
+        "number": 5, "title": "Old", "html_url": "https://github.com/acme/infra/pull/5",
+        "repository_url": "https://api.github.com/repos/acme/infra",
+        "created_at": "2026-12-20T10:00:00Z"
+    });
+    assert!(github_my_pr(&item, Some(&json!({"state": "closed"})), &[], None, "me").is_none());
+    assert!(github_my_pr(&item, Some(&json!({"state": "open"})), &[], None, "me").is_some());
+    // No detail answer: keep what the search said.
+    assert!(github_my_pr(&item, None, &[], None, "me").is_some());
+    let mr = json!({
+        "iid": 7, "title": "x", "web_url": "https://gitlab.acme.io/g/p/-/merge_requests/7",
+        "references": {"full": "g/p!7"}, "created_at": "2026-12-28T09:00:00Z", "state": "closed"
+    });
+    assert!(gitlab_my_mr(&mr, None).is_none());
+}
+
