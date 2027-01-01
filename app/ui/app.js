@@ -1234,7 +1234,28 @@ function renderFeed() {
   if (nearBottom) list.scrollTop = list.scrollHeight;
 }
 
+// Keep awake: the unlabeled box at the left of the status bar. Shown only
+// where the app can keep the computer awake (macOS for now). The app keeps
+// the state in the settings table, so the box starts as it was left.
+function setupKeepAwake() {
+  const box = $("keep-awake");
+  const tauri = window.__TAURI__;
+  if (!tauri || !tauri.core) return;
+  tauri.core.invoke("keep_awake_state").then((k) => {
+    if (!k.supported) return;
+    box.checked = k.on;
+    box.hidden = false;
+  }).catch(() => {});
+  box.addEventListener("change", () => {
+    const want = box.checked;
+    tauri.core.invoke("set_keep_awake", { on: want })
+      .then((k) => { box.checked = k.on; })
+      .catch((e) => { box.title = `Could not save the keep awake setting: ${e}`; });
+  });
+}
+
 function start() {
+  setupKeepAwake();
   const box = $("show-closed");
   box.checked = state.includeClosed;
   box.addEventListener("change", () => {

@@ -582,3 +582,13 @@ fn deadlines_belong_to_the_thread_and_flag_overdue() {
         "closed threads take no deadline"
     );
 }
+
+#[test]
+fn keep_awake_is_on_by_default_and_remembers_an_untick() {
+    let mut s = Store::open_in_memory().unwrap();
+    assert!(s.keep_awake().unwrap());
+    assert!(!s.set_keep_awake(false).unwrap());
+    assert!(!s.keep_awake().unwrap());
+    assert!(s.set_keep_awake(true).unwrap());
+    assert!(s.keep_awake().unwrap());
+}

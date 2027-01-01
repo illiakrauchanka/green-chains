@@ -621,6 +621,25 @@ impl Store {
         }))
     }
 
+    /// Keep the computer awake and showing online (the unlabeled box in the
+    /// app's status bar). On unless the user has unticked it, so a missing
+    /// row means on.
+    pub fn keep_awake(&self) -> Result<bool> {
+        Ok(self
+            .setting("keep_awake")?
+            .map(|v| v.trim() != "0")
+            .unwrap_or(true))
+    }
+
+    pub fn set_keep_awake(&mut self, on: bool) -> Result<bool> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('keep_awake', ?1)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [if on { "1" } else { "0" }],
+        )?;
+        Ok(on)
+    }
+
     pub fn work_schedule(&self) -> Result<WorkSchedule> {
         Ok(self.schedule()?.describe())
     }

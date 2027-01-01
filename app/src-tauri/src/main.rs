@@ -4,6 +4,7 @@
 // No console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod keep_awake;
 mod poller;
 
 use std::path::PathBuf;
@@ -18,6 +19,7 @@ struct AppState {
     store: Mutex<Option<Store>>,
     poll_now: Arc<AtomicBool>,
     my_prs_now: Arc<AtomicBool>,
+    keep_awake: Arc<AtomicBool>,
 }
 
 #[derive(Serialize)]
@@ -140,6 +142,43 @@ fn poll_repos_now(state: tauri::State<'_, AppState>) {
     state.poll_now.store(true, Ordering::SeqCst);
 }
 
+#[derive(Serialize)]
+struct KeepAwake {
+    /// False where this build cannot keep the computer awake; the window
+    /// then hides the box.
+    supported: bool,
+    on: bool,
+}
+
+/// The keep awake box in the status bar: whether it shows and is ticked.
+#[tauri::command]
+fn keep_awake_state(state: tauri::State<'_, AppState>) -> KeepAwake {
+    KeepAwake {
+        supported: keep_awake::SUPPORTED,
+        on: state.keep_awake.load(Ordering::SeqCst),
+    }
+}
+
+/// Tick or untick the keep awake box. Takes effect at once and is saved in
+/// the settings table, so the next start remembers it.
+#[tauri::command]
+fn set_keep_awake(state: tauri::State<'_, AppState>, on: bool) -> Result<KeepAwake, String> {
+    state.keep_awake.store(on, Ordering::SeqCst);
+    let mut guard = state.store.lock().map_err(|e| e.to_string())?;
+    if guard.is_none() {
+        *guard = Some(Store::open(&state.db_path).map_err(|e| format!("{e:#}"))?);
+    }
+    let store = guard.as_mut().expect("store was just set");
+    if let Err(e) = store.set_keep_awake(on) {
+        *guard = None;
+        return Err(format!("{e:#}"));
+    }
+    Ok(KeepAwake {
+        supported: keep_awake::SUPPORTED,
+        on,
+    })
+}
+
 /// Open a ref (PR, ticket, Slack link) in the default browser. Only http
 /// and https links, so a stored value can never start another program.
 #[tauri::command]
@@ -234,12 +273,20 @@ fn main() {
     let poll_now = poller.poll_now.clone();
     let my_prs_now = poller.my_prs_now.clone();
     poller.spawn();
+    // On unless the user unticked it; also on when the database cannot be
+    // read yet, since that is the default.
+    let keep_awake_on = Store::open(&db_path)
+        .and_then(|s| s.keep_awake())
+        .unwrap_or(true);
+    let keep_awake_flag = Arc::new(AtomicBool::new(keep_awake_on));
+    keep_awake::spawn(keep_awake_flag.clone());
     tauri::Builder::default()
         .manage(AppState {
             db_path,
             store: Mutex::new(None),
             poll_now,
             my_prs_now,
+            keep_awake: keep_awake_flag,
         })
         .invoke_handler(tauri::generate_handler![
             board,
@@ -251,7 +298,9 @@ fn main() {
             review_prs,
             poll_my_prs_now,
             open_url,
-            copy_text
+            copy_text,
+            keep_awake_state,
+            set_keep_awake
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Green Chains app");

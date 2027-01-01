@@ -152,6 +152,9 @@ main { flex: 1; overflow: auto; padding: 18px 20px 30px; min-width: 0; }
   border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; background: var(--panel);
   white-space: nowrap;
 }
+.bottom .bottom-left { flex: none; display: inline-flex; align-items: center; gap: 10px; }
+.bottom #keep-awake { margin: 0; cursor: pointer; accent-color: var(--done); }
+.bottom #keep-awake[hidden] { display: none; }
 .bottom #basis { flex: none; display: inline-flex; align-items: center; gap: 5px; cursor: default; }
 .bottom #basis .clock { flex: none; }
 .bottom #dbpath { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

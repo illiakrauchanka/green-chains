@@ -2,7 +2,7 @@
 
 Steps for updating Green Chains on a machine where it is already installed. Written so that Claude Code can follow them one by one after `git pull`. Run every command from any folder; none of them needs this checkout.
 
-Current version: **0.12.1** (see `version` in `Cargo.toml`).
+Current version: **0.13.0** (see `version` in `Cargo.toml`).
 
 ## 1. Update the MCP server binary
 
@@ -35,6 +35,13 @@ If you use the bundled `Green Chains.app` from `/Applications` instead, rebuild 
 Or skip the build: download the file for your system from the [latest release](https://github.com/illiakrauchanka/green-chains/releases/latest) (dmg for macOS, msi or setup.exe for Windows, deb or AppImage for Linux) and install it over the old one. Each release also has the `green-chains-mcp` binary for every system, which replaces step 1.
 
 ## 4. Notes for this version
+
+### 0.13.0
+
+* Only the app changed. Run step 3 (update and start the desktop app). Steps 1 and 2 are optional; there is no migration, the choice is kept as the `keep_awake` row in the settings table.
+* Keep awake, macOS only: an unlabeled checkbox at the left of the status bar, ticked by default. While it is ticked the Mac does not go to idle sleep and Teams and Slack keep you online (green): every 30 seconds the app calls IOKit's `IOPMAssertionDeclareUserActivity`, which resets the system idle timer, and holds a `PreventUserIdleSystemSleep` assertion. Untick it and the Mac sleeps again after its usual Energy Saver time. On Windows and Linux the box is hidden.
+* Once the new app is running, the old cursor script is no longer needed. To check it works: leave the Mac alone for two minutes, then run `ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print $NF/1000000000; exit}'`. It should print a number under about 30 (seconds). `pmset -g assertions` should list "Green Chains keep awake".
+* If the idle time keeps growing past 60 seconds anyway, the app falls back to nudging the cursor one pixel and back, and prints a line about it when started from a terminal. That needs Green Chains (or the terminal you start it from) allowed under System Settings > Privacy & Security > Accessibility.
 
 ### 0.12.1
 
