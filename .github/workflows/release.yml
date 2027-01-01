@@ -1,0 +1,203 @@
+# Builds the desktop app and the MCP server on macOS, Windows and Linux and
+# publishes them as a GitHub Release with release notes.
+#
+# Start it by pushing a version tag that matches Cargo.toml:
+#   git tag v0.12.0 && git push origin v0.12.0
+# or from the Actions tab with "Run workflow" (it tags the chosen commit with
+# the version from Cargo.toml when the tag does not exist yet).
+#
+# The release stays a draft until every build has uploaded its files, so a
+# failed build never leaves a half empty published release.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release, for example v0.12.0. Empty means v + the version in Cargo.toml"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Create the draft release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      sha: ${{ steps.meta.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Work out the tag and check it against Cargo.toml
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
+          app_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' app/src-tauri/Cargo.toml | head -n1)"
+          conf_version="$(jq -r .version app/src-tauri/tauri.conf.json)"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="$GITHUB_REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          else
+            tag="v$version"
+          fi
+          for v in "$version" "$app_version" "$conf_version"; do
+            if [ "v$v" != "$tag" ]; then
+              echo "::error::Tag $tag does not match the versions in Cargo.toml ($version), app/src-tauri/Cargo.toml ($app_version) and tauri.conf.json ($conf_version)"
+              exit 1
+            fi
+          done
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            sha="$(git rev-list -n1 "$tag")"
+          else
+            sha="$GITHUB_SHA"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Write the release notes
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          SHA: ${{ steps.meta.outputs.sha }}
+        run: |
+          git checkout -q "$SHA"
+          previous="$(git tag --list 'v*' --sort=-v:refname --merged "$SHA" | grep -vx "$TAG" | head -n1 || true)"
+          .github/scripts/release-notes.sh "$VERSION" "$previous" > notes.md
+          cat notes.md
+
+      - name: Create or refresh the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          SHA: ${{ steps.meta.outputs.sha }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file notes.md --title "Green Chains $VERSION"
+          else
+            gh release create "$TAG" --draft --target "$SHA" \
+              --title "Green Chains $VERSION" --notes-file notes.md
+          fi
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: release
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple silicon
+            os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: dmg
+          - name: macOS Intel
+            os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: dmg
+          - name: Windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: msi,nsis
+          - name: Linux
+            # The oldest supported Ubuntu, so the AppImage and the deb run on
+            # older glibc too.
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build the app
+        working-directory: app/src-tauri
+        run: npx --yes @tauri-apps/cli@^2 build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Build the MCP server
+        run: cargo build --release --locked --target ${{ matrix.target }} -p green-chains --bin green-chains-mcp
+
+      - name: Collect the files
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          bundle="target/$TARGET/release/bundle"
+          shopt -s nullglob
+          for f in "$bundle"/dmg/*.dmg "$bundle"/msi/*.msi "$bundle"/nsis/*.exe "$bundle"/deb/*.deb "$bundle"/appimage/*.AppImage; do
+            name="$(basename "$f")"
+            cp "$f" "dist/${name// /-}"
+          done
+          mkdir mcp
+          cp LICENSE mcp/
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp "target/$TARGET/release/green-chains-mcp.exe" mcp/
+            (cd mcp && 7z a -tzip "../dist/green-chains-mcp-$TARGET.zip" green-chains-mcp.exe LICENSE)
+          else
+            cp "target/$TARGET/release/green-chains-mcp" mcp/
+            tar -czf "dist/green-chains-mcp-$TARGET.tar.gz" -C mcp green-chains-mcp LICENSE
+          fi
+          ls -l dist
+          if [ "$(ls dist | wc -l)" -lt 2 ]; then
+            echo "::error::No app bundle was built"
+            exit 1
+          fi
+
+      - name: Upload to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release upload "$TAG" dist/* --clobber
+
+  publish:
+    name: Publish the release
+    needs: [release, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release edit "$TAG" --draft=false --latest

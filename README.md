@@ -151,6 +151,24 @@ The NYA tab (Need Your Attention) lists open pull requests and merge requests of
 
 It uses the system WebView, so it is a few megabytes, and it reads the same database as the MCP server (`--db`, then `GREEN_CHAINS_DB`, then `~/.green-chains/green-chains.db`). An app started from Finder does not see `GREEN_CHAINS_DB` from your shell profile, so keep the default path or pass `--db`.
 
+### Download a ready build
+
+Every release on the [Releases page](https://github.com/illiakrauchanka/green-chains/releases/latest) has the app built by GitHub Actions for each system, so there is nothing to compile:
+
+| System | File |
+| --- | --- |
+| macOS, Apple silicon | `Green-Chains_<version>_aarch64.dmg` |
+| macOS, Intel | `Green-Chains_<version>_x64.dmg` |
+| Windows | `Green-Chains_<version>_x64-setup.exe` or `Green-Chains_<version>_x64_en-US.msi` |
+| Ubuntu and Debian | `Green-Chains_<version>_amd64.deb` (`sudo apt install ./Green-Chains_*_amd64.deb`) |
+| Other Linux | `Green-Chains_<version>_amd64.AppImage` (`chmod +x` it, then run it) |
+
+The same release has the MCP server binary for each system, `green-chains-mcp-<target>.tar.gz` (`.zip` on Windows). Unpack it into `~/.cargo/bin` or anywhere on `PATH` instead of running `cargo install`.
+
+The builds are not signed or notarized yet. On macOS, after dragging the app to Applications, run `xattr -dr com.apple.quarantine "/Applications/Green Chains.app"` once, or open it with right click, Open. On Windows, SmartScreen asks first: click More info, then Run anyway. Signing can be added later with an Apple Developer ID and a Windows code signing certificate stored as repository secrets.
+
+### Build it yourself
+
 Quickest way on macOS, a plain binary:
 
 ```sh
@@ -265,3 +283,19 @@ erDiagram
 Each thread has at most one open bead, and at most seven threads can be open at once, so a new thread starts only after another one is finished or dropped.
 
 The full description of every table, state and rule is in [docs/data-model.md](docs/data-model.md).
+
+## Releases
+
+Two GitHub Actions workflows live in `.github/workflows`:
+
+* `ci.yml` builds the workspace and runs the tests on Ubuntu on every push to `main` and on pull requests.
+* `release.yml` builds the app and the MCP server on macOS (Apple silicon and Intel), Windows and Ubuntu, and publishes a GitHub Release with notes taken from the version's section in [UPDATING.md](UPDATING.md) plus the commits since the previous tag. The release stays a draft until every build has uploaded its files.
+
+To release, bump the version in `Cargo.toml`, `app/src-tauri/Cargo.toml` and `app/src-tauri/tauri.conf.json`, add its section to UPDATING.md, push to `main`, then push a tag with the same version:
+
+```sh
+git tag v0.12.0
+git push origin v0.12.0
+```
+
+"Run workflow" on the Release workflow in the Actions tab does the same for the version in `Cargo.toml`. The workflow refuses a tag that does not match the three versions.

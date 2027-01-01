@@ -32,6 +32,8 @@ green-chains-app
 
 If you use the bundled `Green Chains.app` from `/Applications` instead, rebuild it as the README describes under Desktop app and copy it over the old one.
 
+Or skip the build: download the file for your system from the [latest release](https://github.com/illiakrauchanka/green-chains/releases/latest) (dmg for macOS, msi or setup.exe for Windows, deb or AppImage for Linux) and install it over the old one. Each release also has the `green-chains-mcp` binary for every system, which replaces step 1.
+
 ## 4. Notes for this version
 
 ### 0.12.1
@@ -91,3 +93,5 @@ If you use the bundled `Green Chains.app` from `/Applications` instead, rebuild 
 ## Keeping this file current
 
 Whoever pushes a change that needs a step on update (a new version, a migration, a new binary or plugin change) updates the version above and adds a section under "Notes for this version", newest first.
+
+The release notes on GitHub are built from the version's section here, so write it before tagging. To publish a release, push a tag that matches the version, for example `git tag v0.12.0 && git push origin v0.12.0`; the Release workflow builds every system and publishes it. See Releases in the README.
