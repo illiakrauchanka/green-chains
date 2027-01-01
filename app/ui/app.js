@@ -1125,6 +1125,27 @@ function showJargon() {
     el("div", "jp-when", "When: " + when),
     el("div", "jp-example", "\u201c" + example + "\u201d"),
   );
+  const foot = el("div", "jp-foot");
+  foot.append(copyButton(() => example, "example", "Copy example"), el("span", "jp-hint", "or click the phrase"));
+  pop.append(foot);
+}
+
+// Clicking the phrase in the bar copies its example sentence, ready to paste
+// into a chat, and shows "Copied" in its place for a moment.
+async function copyJargonExample() {
+  if (!jargonShown) return;
+  const text = $("jargon-text");
+  try {
+    await copyText(jargonShown[3]);
+    text.textContent = "Copied";
+    text.classList.add("copied");
+  } catch (err) {
+    text.textContent = "Could not copy";
+  }
+  setTimeout(() => {
+    text.classList.remove("copied");
+    if (jargonShown) text.textContent = jargonShown[0];
+  }, 1200);
 }
 
 // --- repo feed ----------------------------------------------------------------
@@ -1247,6 +1268,8 @@ function start() {
   });
   refreshFeed();
   setInterval(() => { if (!document.hidden) refreshFeed(); }, 10000);
+  $("jargon-text").addEventListener("click", copyJargonExample);
+  $("jargon-text").title = "Click to copy the example sentence";
   $("detail-close").addEventListener("click", () => { state.selected = null; render(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && state.selected) { state.selected = null; render(); }

@@ -159,7 +159,7 @@ main { flex: 1; overflow: auto; padding: 18px 20px 30px; min-width: 0; }
    ends with an ellipsis instead of running into them. */
 .jargon { flex: 1 1 0; min-width: 0; position: relative; display: flex; justify-content: center; }
 .jargon-text {
-  max-width: 100%; overflow: hidden; text-overflow: ellipsis; cursor: help;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
   color: var(--done-hi); font-style: italic;
 }
 .jargon-pop {
@@ -167,9 +167,14 @@ main { flex: 1; overflow: auto; padding: 18px 20px 30px; min-width: 0; }
   width: max-content; max-width: min(360px, 90vw); white-space: normal; text-align: left; z-index: 50;
   background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
   color: var(--text); font-size: 12px; line-height: 1.45; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
-  pointer-events: none;
 }
-.jargon-text:hover + .jargon-pop { display: block; }
+/* A transparent strip under the card so the mouse can move up into it
+   (to press Copy example) without the card closing. */
+.jargon-pop::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 12px; }
+.jargon-text:hover + .jargon-pop, .jargon-pop:hover { display: block; }
+.jargon-text.copied { color: var(--done); font-style: normal; }
+.jargon-pop .jp-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.jargon-pop .jp-hint { color: var(--muted); font-size: 11px; }
 .jargon-pop .jp-phrase { font-weight: 600; color: var(--done-hi); margin-bottom: 4px; }
 .jargon-pop .jp-when { color: var(--muted); margin-top: 4px; }
 .jargon-pop .jp-example { font-style: italic; margin-top: 4px; }

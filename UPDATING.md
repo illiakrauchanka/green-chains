@@ -2,7 +2,7 @@
 
 Steps for updating Green Chains on a machine where it is already installed. Written so that Claude Code can follow them one by one after `git pull`. Run every command from any folder; none of them needs this checkout.
 
-Current version: **0.12.0** (see `version` in `Cargo.toml`).
+Current version: **0.12.1** (see `version` in `Cargo.toml`).
 
 ## 1. Update the MCP server binary
 
@@ -33,6 +33,11 @@ green-chains-app
 If you use the bundled `Green Chains.app` from `/Applications` instead, rebuild it as the README describes under Desktop app and copy it over the old one.
 
 ## 4. Notes for this version
+
+### 0.12.1
+
+* Only the app changed. Run step 3 (update and start the desktop app). Steps 1 and 2 are optional.
+* Jargon of the hour: click the phrase in the status bar to copy its example sentence, ready to paste into a chat; the bar shows "Copied" for a moment. The hover card has a Copy example button too, and stays open while the mouse moves up into it.
 
 ### 0.12.0
 
