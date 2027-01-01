@@ -2,7 +2,7 @@
 
 Steps for updating Green Chains on a machine where it is already installed. Written so that Claude Code can follow them one by one after `git pull`. Run every command from any folder; none of them needs this checkout.
 
-Current version: **0.13.1** (see `version` in `Cargo.toml`).
+Current version: **0.13.2** (see `version` in `Cargo.toml`).
 
 ## 1. Update the MCP server binary
 
@@ -35,6 +35,12 @@ If you use the bundled `Green Chains.app` from `/Applications` instead, rebuild 
 Or skip the build: download the file for your system from the [latest release](https://github.com/illiakrauchanka/green-chains/releases/latest) (dmg for macOS, msi or setup.exe for Windows, deb or AppImage for Linux) and install it over the old one. Each release also has the `green-chains-mcp` binary for every system, which replaces step 1.
 
 ## 4. Notes for this version
+
+### 0.13.2
+
+* Only the app changed. Run step 3 (update and start the desktop app), then open My PRs and press Check now once to fill the full list.
+* Fix: My PRs and NYA showed at most 50 PRs, because the fetch read only the first page of 50. With more than 50 open, closing one just let the 51st move up, so the count stayed at 50. The fetch now reads every page (up to 500 PRs per host), and the number in the header is the count of PRs in the list.
+* Details for many PRs are fetched 8 at a time, so a long list takes about a minute, not several. The Check now button waits up to 10 minutes for the fetch.
 
 ### 0.13.1
 

@@ -1046,7 +1046,8 @@ async function checkPrsNow() {
   btn.disabled = true;
   const since = new Date().toISOString();
   await tauri.core.invoke("poll_my_prs_now");
-  const deadline = Date.now() + 120000;
+  // Hundreds of PRs take a few calls each, so allow a few minutes.
+  const deadline = Date.now() + 600000;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 2000));
     try {

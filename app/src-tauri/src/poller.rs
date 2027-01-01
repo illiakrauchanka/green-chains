@@ -33,7 +33,11 @@ const MAX_COMMITS: usize = 30;
 /// The daily My PRs fetch never starts on its own twice within this gap.
 const MY_PRS_MIN_GAP: Duration = Duration::from_secs(3600);
 /// At most this many PRs or MRs per list (own, review requests) per host.
-const MAX_MY_PRS: usize = 50;
+const MAX_MY_PRS: usize = 500;
+/// List pages of this size (the most GitHub and GitLab give per page).
+const PAGE: usize = 100;
+/// Detail calls for this many PRs run at the same time.
+const DETAIL_WORKERS: usize = 8;
 
 pub struct Poller {
     db_path: PathBuf,
@@ -297,43 +301,81 @@ fn github_login(c: &Client, api: &str) -> Result<String> {
         .to_string())
 }
 
-/// Open PRs matching `filter` (for example author:me), oldest first.
+/// Open PRs matching `filter` (for example author:me), oldest first. Reads
+/// every page of the search, up to MAX_MY_PRS.
 fn github_search(c: &Client, api: &str, me: &str, filter: &str) -> Result<Vec<NewMyPr>> {
     let q = format!("is:pr is:open archived:false {filter}");
-    let found = c.get(&format!(
-        "{api}/search/issues?q={}&sort=created&order=asc&per_page={MAX_MY_PRS}",
-        enc(&q)
-    ))?;
-    let mut out = Vec::new();
-    for item in as_list(found.get("items").cloned().unwrap_or(Value::Null)) {
-        let (Some(repo_api), Some(n)) = (
-            item.get("repository_url").and_then(Value::as_str),
-            item.get("number").and_then(Value::as_i64),
-        ) else {
-            continue;
-        };
-        // One failing detail call should not lose the PR itself.
-        let pr = c.get(&format!("{repo_api}/pulls/{n}")).ok();
-        let reviews = c
-            .get(&format!("{repo_api}/pulls/{n}/reviews?per_page=100"))
-            .map(as_list)
-            .unwrap_or_default();
-        let sha = pr
-            .as_ref()
-            .and_then(|p| p.get("head")?.get("sha")?.as_str())
-            .map(String::from);
-        let ci = sha.and_then(|sha| {
-            let runs = c
-                .get(&format!("{repo_api}/commits/{sha}/check-runs?per_page=100"))
-                .ok();
-            let status = c.get(&format!("{repo_api}/commits/{sha}/status")).ok();
-            github_ci(runs.as_ref(), status.as_ref())
-        });
-        if let Some(p) = github_my_pr(&item, pr.as_ref(), &reviews, ci, me) {
-            out.push(p);
+    let mut items = Vec::new();
+    for page in 1.. {
+        let found = c.get(&format!(
+            "{api}/search/issues?q={}&sort=created&order=asc&per_page={PAGE}&page={page}",
+            enc(&q)
+        ))?;
+        let total = found
+            .get("total_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize;
+        let got = as_list(found.get("items").cloned().unwrap_or(Value::Null));
+        let n = got.len();
+        items.extend(got);
+        if n < PAGE || items.len() >= total.min(MAX_MY_PRS) {
+            break;
         }
     }
-    Ok(out)
+    items.truncate(MAX_MY_PRS);
+    Ok(in_parallel(&items, |item| github_detail(c, me, item)))
+}
+
+/// One search item with its reviewers, reviews and CI. None when the PR
+/// turns out to be closed already.
+fn github_detail(c: &Client, me: &str, item: &Value) -> Option<NewMyPr> {
+    let repo_api = item.get("repository_url").and_then(Value::as_str)?;
+    let n = item.get("number").and_then(Value::as_i64)?;
+    // One failing detail call should not lose the PR itself.
+    let pr = c.get(&format!("{repo_api}/pulls/{n}")).ok();
+    if pr
+        .as_ref()
+        .and_then(|p| p.get("state")?.as_str())
+        .is_some_and(|st| st != "open")
+    {
+        return None;
+    }
+    let reviews = c
+        .get(&format!("{repo_api}/pulls/{n}/reviews?per_page=100"))
+        .map(as_list)
+        .unwrap_or_default();
+    let sha = pr
+        .as_ref()
+        .and_then(|p| p.get("head")?.get("sha")?.as_str())
+        .map(String::from);
+    let ci = sha.and_then(|sha| {
+        let runs = c
+            .get(&format!("{repo_api}/commits/{sha}/check-runs?per_page=100"))
+            .ok();
+        let status = c.get(&format!("{repo_api}/commits/{sha}/status")).ok();
+        github_ci(runs.as_ref(), status.as_ref())
+    });
+    github_my_pr(item, pr.as_ref(), &reviews, ci, me)
+}
+
+/// Run `f` over `items` on a few threads and keep the order.
+fn in_parallel<F>(items: &[Value], f: F) -> Vec<NewMyPr>
+where
+    F: Fn(&Value) -> Option<NewMyPr> + Sync,
+{
+    let mut out: Vec<Option<NewMyPr>> = vec![None; items.len()];
+    let chunk = items.len().div_ceil(DETAIL_WORKERS).max(1);
+    std::thread::scope(|s| {
+        for (slots, part) in out.chunks_mut(chunk).zip(items.chunks(chunk)) {
+            let f = &f;
+            s.spawn(move || {
+                for (slot, item) in slots.iter_mut().zip(part) {
+                    *slot = f(item);
+                }
+            });
+        }
+    });
+    out.into_iter().flatten().collect()
 }
 
 fn gitlab_login(c: &Client, api: &str) -> Result<String> {
@@ -345,28 +387,29 @@ fn gitlab_login(c: &Client, api: &str) -> Result<String> {
 }
 
 /// Open MRs matching `filter` (a query string such as scope=created_by_me),
-/// oldest first.
+/// oldest first. Reads every page, up to MAX_MY_PRS.
 fn gitlab_list(c: &Client, api: &str, filter: &str) -> Result<Vec<NewMyPr>> {
-    let mrs = c.get(&format!(
-        "{api}/merge_requests?{filter}&state=opened&order_by=created_at&sort=asc&per_page={MAX_MY_PRS}"
-    ))?;
-    let mut out = Vec::new();
-    for mr in as_list(mrs) {
-        let (Some(pid), Some(iid)) = (
-            mr.get("project_id").and_then(Value::as_i64),
-            mr.get("iid").and_then(Value::as_i64),
-        ) else {
-            continue;
-        };
-        let url = format!("{api}/projects/{pid}/merge_requests/{iid}");
-        // The single MR has head_pipeline; the list does not.
-        let full = c.get(&url).unwrap_or(mr);
-        let approvals = c.get(&format!("{url}/approvals")).ok();
-        if let Some(p) = gitlab_my_mr(&full, approvals.as_ref()) {
-            out.push(p);
+    let mut mrs = Vec::new();
+    for page in 1.. {
+        let got = as_list(c.get(&format!(
+            "{api}/merge_requests?{filter}&state=opened&order_by=created_at&sort=asc&per_page={PAGE}&page={page}"
+        ))?);
+        let n = got.len();
+        mrs.extend(got);
+        if n < PAGE || mrs.len() >= MAX_MY_PRS {
+            break;
         }
     }
-    Ok(out)
+    mrs.truncate(MAX_MY_PRS);
+    Ok(in_parallel(&mrs, |mr| {
+        let pid = mr.get("project_id").and_then(Value::as_i64)?;
+        let iid = mr.get("iid").and_then(Value::as_i64)?;
+        let url = format!("{api}/projects/{pid}/merge_requests/{iid}");
+        // The single MR has head_pipeline; the list does not.
+        let full = c.get(&url).unwrap_or_else(|_| mr.clone());
+        let approvals = c.get(&format!("{url}/approvals")).ok();
+        gitlab_my_mr(&full, approvals.as_ref())
+    }))
 }
 
 // ---------------------------------------------------------------------------
