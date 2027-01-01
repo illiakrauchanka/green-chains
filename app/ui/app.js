@@ -1034,8 +1034,19 @@ function renderMyPrs() {
 
 // --- clock and wiring -----------------------------------------------------------
 
+// My PRs and NYA only change when GitHub or GitLab is asked, at the daily
+// hour or on Check now, so those tabs show when that was, not the reread.
+function isPrTab() {
+  return state.tab === "prs" || state.tab === "nya";
+}
+
 function tick() {
   const u = $("updated");
+  if (isPrTab()) {
+    const polled = state.prs && state.prs.sources.map((s) => s.last_polled_at).filter(Boolean).sort().pop();
+    u.textContent = polled ? "fetched " + ago(polled) : "";
+    return;
+  }
   if (!state.lastOk) { u.textContent = ""; return; }
   const s = Math.round((Date.now() - state.lastOk) / 1000);
   u.textContent = s < 2 ? "updated just now" : `updated ${s}s ago`;
@@ -1154,7 +1165,10 @@ function start() {
     if (e.key === "Escape" && state.selected) { state.selected = null; render(); }
   });
   setTab(state.tab);
-  setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
+  // The 3 second reread is for the threads board. My PRs and NYA reread the
+  // database once a minute to pick up the daily fetch; neither calls GitHub.
+  setInterval(() => { if (!document.hidden && !isPrTab()) refresh(); }, REFRESH_MS);
+  setInterval(() => { if (!document.hidden && isPrTab()) refresh(); }, 60000);
   setInterval(tick, 1000);
 }
 

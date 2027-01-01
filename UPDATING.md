@@ -2,7 +2,7 @@
 
 Steps for updating Green Chains on a machine where it is already installed. Written so that Claude Code can follow them one by one after `git pull`. Run every command from any folder; none of them needs this checkout.
 
-Current version: **0.11.1** (see `version` in `Cargo.toml`).
+Current version: **0.11.2** (see `version` in `Cargo.toml`).
 
 ## 1. Update the MCP server binary
 
@@ -33,6 +33,12 @@ green-chains-app
 If you use the bundled `Green Chains.app` from `/Applications` instead, rebuild it as the README describes under Desktop app and copy it over the old one.
 
 ## 4. Notes for this version
+
+### 0.11.2
+
+* Only the app changed. Run step 3 (update and start the desktop app). Steps 1 and 2 are optional.
+* My PRs and NYA no longer reread every 3 seconds. They reread the local database once a minute, and the top right shows when GitHub or GitLab was last asked ("fetched 2h ago") instead of "updated just now". That reread never calls GitHub; only the daily fetch at 11:00 and Check now do.
+* Extra guard: the daily fetch never starts on its own twice within an hour, even if saving its result fails. Each real fetch prints one line, `green-chains-app: fetching my PRs (daily)` or `(Check now)`, when the app runs from a terminal, so you can count the calls.
 
 ### 0.11.1
 

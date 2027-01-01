@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -30,6 +30,8 @@ const FIRST_LOOK_BACK_HOURS: i64 = 24;
 const OVERLAP_MINUTES: i64 = 10;
 /// At most this many commits are checked for a PR or MR per poll.
 const MAX_COMMITS: usize = 30;
+/// The daily My PRs fetch never starts on its own twice within this gap.
+const MY_PRS_MIN_GAP: Duration = Duration::from_secs(3600);
 /// At most this many PRs or MRs per list (own, review requests) per host.
 const MAX_MY_PRS: usize = 50;
 
@@ -53,13 +55,20 @@ impl Poller {
     pub fn spawn(self) {
         std::thread::spawn(move || {
             let mut tokens: HashMap<String, Option<String>> = HashMap::new();
+            // When the daily My PRs fetch last started on its own. Even if
+            // the result cannot be saved, it never starts again within an
+            // hour, so GitHub is not asked every minute.
+            let mut last_auto_mine: Option<Instant> = None;
             loop {
                 let force = self.poll_now.swap(false, Ordering::SeqCst);
                 if let Err(e) = self.tick(force, &mut tokens) {
                     eprintln!("green-chains-app: repo poll: {e:#}");
                 }
                 let force_mine = self.my_prs_now.swap(false, Ordering::SeqCst);
-                if let Err(e) = self.tick_my_prs(force_mine, &mut tokens) {
+                let recent = last_auto_mine.is_some_and(|t| t.elapsed() < MY_PRS_MIN_GAP);
+                if let Err(e) =
+                    self.tick_my_prs(force_mine, recent, &mut last_auto_mine, &mut tokens)
+                {
                     eprintln!("green-chains-app: my PRs: {e:#}");
                 }
                 for _ in 0..30 {
@@ -108,7 +117,16 @@ impl Poller {
     /// Once a day at the set hour (local clock), or now when asked: fetch
     /// the user's open PRs and MRs on every host that has a token. Hosts
     /// are github.com plus every host of a watched repo.
-    fn tick_my_prs(&self, force: bool, tokens: &mut HashMap<String, Option<String>>) -> Result<()> {
+    fn tick_my_prs(
+        &self,
+        force: bool,
+        recent: bool,
+        last_auto: &mut Option<Instant>,
+        tokens: &mut HashMap<String, Option<String>>,
+    ) -> Result<()> {
+        if !force && recent {
+            return Ok(());
+        }
         let mut store = Store::open(&self.db_path)?;
         let mut hosts: Vec<(String, String)> = vec![("github".into(), "https://github.com".into())];
         for r in store.watched_repos()? {
@@ -144,6 +162,13 @@ impl Poller {
         if !force && !daily_due(last, chrono::Local::now(), hour) {
             return Ok(());
         }
+        if !force {
+            *last_auto = Some(Instant::now());
+        }
+        eprintln!(
+            "green-chains-app: fetching my PRs ({})",
+            if force { "Check now" } else { "daily" }
+        );
         for (host, base, token) in sources {
             match fetch_my_prs(&host, &base, token.as_deref()) {
                 Ok(f) => {
