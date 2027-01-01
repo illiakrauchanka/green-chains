@@ -2,7 +2,7 @@
 
 Steps for updating Green Chains on a machine where it is already installed. Written so that Claude Code can follow them one by one after `git pull`. Run every command from any folder; none of them needs this checkout.
 
-Current version: **0.13.2** (see `version` in `Cargo.toml`).
+Current version: **0.14.0** (see `version` in `Cargo.toml`).
 
 ## 1. Update the MCP server binary
 
@@ -35,6 +35,14 @@ If you use the bundled `Green Chains.app` from `/Applications` instead, rebuild 
 Or skip the build: download the file for your system from the [latest release](https://github.com/illiakrauchanka/green-chains/releases/latest) (dmg for macOS, msi or setup.exe for Windows, deb or AppImage for Linux) and install it over the old one. Each release also has the `green-chains-mcp` binary for every system, which replaces step 1.
 
 ## 4. Notes for this version
+
+### 0.14.0
+
+* Only the app changed. Run step 3 (update and start the desktop app). Steps 1 and 2 are optional; nothing in the database, the MCP server or the plugin changed apart from the version.
+* Themes: a Theme picker at the top right, next to Show closed, with Auto, Green, Dark and Light. Green is the original dark green look. Dark is neutral graphite with the same green, amber and red accents, for night work. Light is a light background with darker text colors so badges and links stay readable.
+* Auto, the default, follows the system appearance: Dark while macOS is in dark mode, Green otherwise. With macOS set to Auto under System Settings > Appearance, the app turns dark in the evening by itself and back in the morning.
+* The choice is kept by the app window itself (localStorage key `gc.theme`), not in the database.
+* To check it after updating: pick Dark in the Theme picker and the background turns graphite at once; pick Auto again to follow the system.
 
 ### 0.13.2
 

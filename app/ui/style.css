@@ -1,4 +1,6 @@
 [hidden] { display: none !important; }
+/* Green, the original look, is the default. theme.js sets data-theme on
+   <html>; the Dark and Light themes at the end of this file override it. */
 :root {
   --bg: #0f1a15;
   --panel: #16241d;
@@ -16,6 +18,11 @@
   --clasp: #c4483a;
   --danger: #ff7a6b;
   --toil: #7f9cb3;
+  /* Text colors for the accents. On the dark themes they are the accents
+     themselves; the light theme sets darker ones so text stays readable. */
+  --done-text: var(--done-hi);
+  --active-text: var(--active);
+  --wait-text: var(--wait);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   font-size: 13px;
   color-scheme: dark;
@@ -80,9 +87,9 @@ main { flex: 1; overflow: auto; padding: 18px 20px 30px; min-width: 0; }
 .badge.security { color: #ff9a8c; border-color: #7a3027; }
 .badge.ask      { color: #d3a8ff; border-color: #563a7a; }
 .badge.incident { color: #ffbe6b; border-color: #7a5320; }
-.badge.done     { color: var(--done-hi); border-color: #2c6b3c; }
+.badge.done     { color: var(--done-text); border-color: #2c6b3c; }
 .badge.dropped  { color: var(--muted); }
-.waits { color: var(--wait); }
+.waits { color: var(--wait-text); }
 
 .cord { position: relative; padding: 6px 0 8px; }
 .cord::before {
@@ -163,7 +170,7 @@ main { flex: 1; overflow: auto; padding: 18px 20px 30px; min-width: 0; }
 .jargon { flex: 1 1 0; min-width: 0; position: relative; display: flex; justify-content: center; }
 .jargon-text {
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
-  color: var(--done-hi); font-style: italic;
+  color: var(--done-text); font-style: italic;
 }
 .jargon-pop {
   display: none; position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%);
@@ -178,7 +185,7 @@ main { flex: 1; overflow: auto; padding: 18px 20px 30px; min-width: 0; }
 .jargon-text.copied { color: var(--done); font-style: normal; }
 .jargon-pop .jp-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .jargon-pop .jp-hint { color: var(--muted); font-size: 11px; }
-.jargon-pop .jp-phrase { font-weight: 600; color: var(--done-hi); margin-bottom: 4px; }
+.jargon-pop .jp-phrase { font-weight: 600; color: var(--done-text); margin-bottom: 4px; }
 .jargon-pop .jp-when { color: var(--muted); margin-top: 4px; }
 .jargon-pop .jp-example { font-style: italic; margin-top: 4px; }
 .empty-state { color: var(--muted); padding: 30px 0; text-align: center; }
@@ -190,7 +197,7 @@ main { flex: 1; overflow: auto; padding: 18px 20px 30px; min-width: 0; }
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
 }
 .copy:hover { color: var(--text); border-color: var(--done); }
-.copy.done { color: var(--done-hi); border-color: var(--done); }
+.copy.done { color: var(--done-text); border-color: var(--done); }
 .card .title-row { display: flex; align-items: flex-start; gap: 6px; }
 .card .title-row .title { flex: 1; min-width: 0; }
 .card .title-row .copy { width: 20px; height: 20px; opacity: 0; }
@@ -248,7 +255,7 @@ tr.beads-row > td { background: var(--panel); padding: 4px 8px 10px 44px; white-
 
 /* Deadlines */
 .badge.due.later { color: #ff9a8c; border-color: #7a3027; }
-.badge.due.soon { color: var(--wait); border-color: #7a5320; }
+.badge.due.soon { color: var(--wait-text); border-color: #7a5320; }
 .badge.due.overdue { color: #fff; background: #b8382b; border-color: #b8382b; }
 .deadline { position: relative; height: 2px; margin: 10px 0 18px; background: #e0473a; border-radius: 1px; }
 .deadline.soon { background: var(--wait); }
@@ -301,7 +308,7 @@ tr.beads-row > td { background: var(--panel); padding: 4px 8px 10px 44px; white-
 .feed-copy { margin-left: auto; width: 20px; height: 20px; }
 
 /* Categories */
-.badge.cat-improvement { color: var(--done-hi); border-color: #2c6b3c; }
+.badge.cat-improvement { color: var(--done-text); border-color: #2c6b3c; }
 .badge.cat-toil { color: #b9cfe0; border-color: #3d5566; }
 .badge.area { color: var(--text); }
 .bead.toil { background: radial-gradient(circle at 35% 30%, #e3eef6, var(--toil) 50%, #3e5a6e); }
@@ -312,11 +319,11 @@ tr.beads-row > td { background: var(--panel); padding: 4px 8px 10px 44px; white-
 .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
 .tile-value { font-size: 28px; font-weight: 700; line-height: 1.1; }
 .tile-label { color: var(--muted); margin-top: 2px; }
-.tile.imp .tile-value { color: var(--done-hi); }
+.tile.imp .tile-value { color: var(--done-text); }
 .tile.toil .tile-value { color: #b9cfe0; }
-.tile.prog .tile-value { color: var(--active); }
+.tile.prog .tile-value { color: var(--active-text); }
 .tile .split { margin-top: 8px; width: 100% !important; }
-.dash-hint { color: var(--wait); background: #2a2414; border: 1px solid #5a4a1e; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; line-height: 1.4; }
+.dash-hint { color: var(--wait-text); background: #2a2414; border: 1px solid #5a4a1e; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; line-height: 1.4; }
 .dash-section { margin-top: 14px; min-width: 0; }
 .dash-section h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 8px; font-weight: 600; }
 .dash-section h3.sub-h { margin-top: 18px; }
@@ -345,8 +352,8 @@ tr.beads-row > td { background: var(--panel); padding: 4px 8px 10px 44px; white-
 .area-name { font-weight: 600; overflow-wrap: anywhere; }
 .area-bar { min-width: 0; }
 .area-nums { color: var(--muted); white-space: nowrap; display: flex; align-items: center; gap: 6px; }
-.imp-text { color: var(--done-hi); }
-.badge.prog { color: var(--active); border-color: #3c6e35; }
+.imp-text { color: var(--done-text); }
+.badge.prog { color: var(--active-text); border-color: #3c6e35; }
 .area-body { padding: 0 10px 8px 34px; display: flex; flex-direction: column; gap: 2px; }
 .part { display: flex; gap: 10px; align-items: baseline; padding: 2px 0 4px; }
 .part-name { font-weight: 600; min-width: 90px; }
@@ -375,11 +382,80 @@ table.prs .pr-status { width: 84px; }
 /* Same width for every status, so the column lines up. */
 .badge.ci { display: inline-block; box-sizing: border-box; width: 72px; text-align: center; }
 .badge.ci.none { color: var(--muted); }
-table.prs td.pr-age.old { color: var(--wait); font-weight: 600; }
-.badge.review.approved { color: var(--done-hi); border-color: #2c6b3c; }
-.badge.review.waiting { color: var(--wait); border-color: #7a5320; }
+table.prs td.pr-age.old { color: var(--wait-text); font-weight: 600; }
+.badge.review.approved { color: var(--done-text); border-color: #2c6b3c; }
+.badge.review.waiting { color: var(--wait-text); border-color: #7a5320; }
 .badge.review.changes_requested { color: #ff9a8c; border-color: #7a3027; }
-.badge.ci.success { color: var(--done-hi); border-color: #2c6b3c; }
+.badge.ci.success { color: var(--done-text); border-color: #2c6b3c; }
 .badge.ci.failure { color: #fff; background: #b8382b; border-color: #b8382b; }
-.badge.ci.pending { color: var(--wait); border-color: #7a5320; }
+.badge.ci.pending { color: var(--wait-text); border-color: #7a5320; }
 #prs-status { margin: 6px 0 12px; }
+
+/* --- Themes ----------------------------------------------------------------
+   Green is :root above. Dark keeps every accent and only swaps the green
+   tinted surfaces for neutral graphite, for night work. Light swaps the
+   surfaces for light ones and darkens every color used as text, so text,
+   badges and links keep a contrast of at least 4.5:1 on white. */
+
+:root[data-theme="dark"] {
+  --bg: #111213;
+  --panel: #18191b;
+  --panel-2: #212225;
+  --line: #313338;
+  --text: #e3e4e6;
+  --muted: #979ba1;
+  --skip: #5d6167;
+}
+
+:root[data-theme="light"] {
+  --bg: #f3f6f4;
+  --panel: #ffffff;
+  --panel-2: #ebf1ed;
+  --line: #cbd8d0;
+  --text: #15241c;
+  --muted: #56695e;
+  --done: #23843b;
+  --done-hi: #8fe39b;
+  --active: #6fd45c;
+  --wait: #e9a62a;
+  --skip: #9aaaa1;
+  --metal: #a9b1b7;
+  --metal-hi: #e9edf0;
+  --danger: #b3261e;
+  --toil: #6f8ca3;
+  --done-text: #1d7133;
+  --active-text: #2f7a22;
+  --wait-text: #8a5a00;
+  color-scheme: light;
+}
+[data-theme="light"] .holder { box-shadow: 0 2px 4px rgba(0,0,0,.18); }
+[data-theme="light"] .bead { box-shadow: inset 0 -3px 6px rgba(0,0,0,.2); }
+[data-theme="light"] .detail { box-shadow: -8px 0 24px rgba(0,0,0,.12); }
+[data-theme="light"] .jargon-pop,
+[data-theme="light"] .repos-pop { box-shadow: 0 6px 24px rgba(0,0,0,.15); }
+[data-theme="light"] .tab.active { color: #fff; }
+[data-theme="light"] .error { background: #fdecea; border-color: #f0b4ac; }
+[data-theme="light"] .badge.change   { color: #1f5d99; border-color: #9cc0e3; }
+[data-theme="light"] .badge.security,
+[data-theme="light"] .badge.due.later,
+[data-theme="light"] .badge.review.changes_requested { color: #a8321f; border-color: #e6aaa0; }
+[data-theme="light"] .badge.ask      { color: #6a3aa0; border-color: #c9afe6; }
+[data-theme="light"] .badge.incident { color: #8a4f00; border-color: #e6c38f; }
+[data-theme="light"] .badge.done,
+[data-theme="light"] .badge.cat-improvement,
+[data-theme="light"] .badge.review.approved,
+[data-theme="light"] .badge.ci.success { border-color: #93cfa1; }
+[data-theme="light"] .badge.due.soon,
+[data-theme="light"] .badge.review.waiting,
+[data-theme="light"] .badge.ci.pending { border-color: #e6c38f; }
+[data-theme="light"] .badge.prog { border-color: #9fd595; }
+[data-theme="light"] .badge.cat-toil,
+[data-theme="light"] .tile.toil .tile-value { color: #3c5a70; }
+[data-theme="light"] .badge.cat-toil { border-color: #a9bccb; }
+[data-theme="light"] .badge.slack-link { color: #6a2f96; border-color: #cdb0e3; }
+[data-theme="light"] .badge.slack-link:hover { color: #4a1675; border-color: #9a63c8; }
+[data-theme="light"] .feed-repo { color: #1f5d99; }
+[data-theme="light"] .kills { color: #a0453f; }
+[data-theme="light"] .deadline-tag { color: #8f1d12; }
+[data-theme="light"] .deadline.soon .deadline-tag { color: #6e4700; }
+[data-theme="light"] .dash-hint { background: #fff5dc; border-color: #ecd18c; }

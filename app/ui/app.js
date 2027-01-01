@@ -1284,8 +1284,18 @@ function setupKeepAwake() {
   });
 }
 
+// Theme picker in the top bar. theme.js has already applied the saved
+// choice before the first paint; this only wires the select to it.
+function setupTheme() {
+  const select = $("theme");
+  if (!window.gcTheme) { $("theme-box").hidden = true; return; }
+  select.value = window.gcTheme.get();
+  select.addEventListener("change", () => window.gcTheme.set(select.value));
+}
+
 function start() {
   setupKeepAwake();
+  setupTheme();
   const box = $("show-closed");
   box.checked = state.includeClosed;
   box.addEventListener("change", () => {
