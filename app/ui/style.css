@@ -219,7 +219,9 @@ main { flex: 1; overflow: auto; padding: 18px 20px 30px; min-width: 0; }
 
 /* Tabs and the People view */
 .tabs { display: flex; gap: 4px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
-.tab { background: none; border: none; padding: 4px 12px; border-radius: 6px; cursor: pointer; color: var(--muted); }
+.tab { background: none; border: none; padding: 4px 12px; border-radius: 6px; cursor: pointer; color: var(--muted); white-space: nowrap; flex: none; }
+/* Each tab is as wide as its bold label, so picking a tab never shifts the others. */
+.tab::after { content: attr(data-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 .tab.active { background: var(--done); color: #06210f; font-weight: 600; }
 .controls select { margin-left: 6px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; font: inherit; }
 #people-view { flex: 1; overflow: auto; padding: 18px 20px 30px; min-width: 0; }
@@ -489,3 +491,9 @@ table.prs td.pr-age.old { color: var(--wait-text); font-weight: 600; }
    sits after the last thread instead of staying at the right edge. */
 .content.feed-unpinned { overflow-x: auto; overflow-y: hidden; }
 .content.feed-unpinned #main { flex: none; width: max(calc(100% - 290px), calc(var(--cols, 7) * 160px + 30px)); overflow-x: hidden; }
+
+/* Top bar: the title, the tabs and the controls keep their size whatever the
+   window or panel width; a narrow window scrolls the bar instead of squeezing it. */
+.top { overflow-x: auto; overflow-y: hidden; }
+.top > * { flex: none; }
+.brand h1, .controls, .toggle { white-space: nowrap; }

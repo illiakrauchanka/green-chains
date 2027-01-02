@@ -2,7 +2,7 @@
 
 Steps for updating Green Chains on a machine where it is already installed. Written so that Claude Code can follow them one by one after `git pull`. Run every command from any folder; none of them needs this checkout.
 
-Current version: **0.17.0** (see `version` in `Cargo.toml`).
+Current version: **0.17.1** (see `version` in `Cargo.toml`).
 
 ## 1. Update the MCP server binary
 
@@ -35,6 +35,13 @@ If you use the bundled `Green Chains.app` from `/Applications` instead, rebuild 
 Or skip the build: download the file for your system from the [latest release](https://github.com/illiakrauchanka/green-chains/releases/latest) (dmg for macOS, msi or setup.exe for Windows, deb or AppImage for Linux) and install it over the old one. Each release also has the `green-chains-mcp` binary for every system, which replaces step 1.
 
 ## 4. Notes for this version
+
+### 0.17.1
+
+* Only the app changed. Run step 3 (update and start the desktop app). Steps 1 and 2 are optional; there is no migration and the database stays at schema 12.
+* The top bar keeps its size: the Green Chains title, the tabs (Threads, People, Dashboard, My PRs, NYA, Report) and the controls on the right no longer shrink or wrap when the window gets narrower or the repo feed is pinned or unpinned. On a very narrow window the bar scrolls sideways instead.
+* Each tab is now as wide as its bold label, so switching tabs no longer nudges the tabs next to it.
+* To check it after updating: make the window narrow, the tabs stay the same size; click through the tabs, none of them moves.
 
 ### 0.17.0
 
