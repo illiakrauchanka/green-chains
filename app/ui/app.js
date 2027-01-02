@@ -22,6 +22,9 @@ const state = {
   dash: null,
   openArea: null,
   prs: null,
+  // Search text and picked name on My PRs (mine) and NYA (review). Kept
+  // while switching tabs, cleared when the app restarts.
+  prsFilter: { mine: { q: "", who: "" }, review: { q: "", who: "" } },
   report: null,
   reportKey: null,
   reportDays: REPORT_STEP_DAYS,
@@ -1101,22 +1104,33 @@ function renderMyPrs() {
       if (s.last_error) status.append(el("div", "feed-error", `${s.base_url.replace(/^https?:\/\//, "")}: ${s.last_error}`));
     }
   }
+  const f = prsFilterState();
+  fillPrsPicker(prPickNames(d.prs, review), review, f);
+  if ($("prs-search").value !== f.q) $("prs-search").value = f.q;
+  const shown = filterPrs(d.prs, f.q, f.who, review);
+  const filtered = shown.length !== d.prs.length;
+  $("prs-search").classList.toggle("active", !!f.q.trim());
+  $("prs-who").classList.toggle("active", !!f.who);
   const heading = review ? "Waiting for your review" : "Your open PRs";
-  $("prs-title").textContent = `${heading}${d.prs.length ? ` (${d.prs.length})` : ""}`;
+  const count = !d.prs.length ? "" : filtered ? ` (${shown.length} of ${d.prs.length})` : ` (${d.prs.length})`;
+  $("prs-title").textContent = heading + count;
   const copyBox = $("prs-copy");
   copyBox.replaceChildren();
-  if (d.prs.length) copyBox.append(copyButton(() => prsText(d, review), "list", "Copy list"));
+  if (shown.length) copyBox.append(copyButton(() => prsText({ ...d, prs: shown }, review), "list", "Copy list"));
   const body = $("prs-body");
   body.replaceChildren();
-  if (!d.prs.length) {
+  if (!shown.length) {
     const tr = el("tr");
-    const td = el("td", "empty-state", !d.sources.length ? "Nothing fetched yet." : review ? "Nobody is waiting on your review. Nice." : "No open PRs or MRs. Nice.");
+    let text;
+    if (d.prs.length) text = f.who && !f.q.trim() ? `Nothing waiting on ${f.who}.` : "No PRs match the search.";
+    else text = !d.sources.length ? "Nothing fetched yet." : review ? "Nobody is waiting on your review. Nice." : "No open PRs or MRs. Nice.";
+    const td = el("td", "empty-state", text);
     td.colSpan = 7;
     tr.append(td);
     body.append(tr);
     return;
   }
-  for (const p of d.prs) {
+  for (const p of shown) {
     const tr = el("tr", "person pr-row");
     const days = (Date.now() - new Date(p.opened_at).getTime()) / 86400e3;
     tr.append(el("td", "pr-age" + (days >= 7 ? " old" : ""), ageText(p.opened_at)));
@@ -1151,6 +1165,34 @@ function renderMyPrs() {
     tr.addEventListener("click", () => openUrl(p.url));
     body.append(tr);
   }
+}
+
+function prsFilterState() {
+  return state.prsFilter[state.tab === "nya" ? "review" : "mine"];
+}
+
+// The reviewer picker (the author picker on NYA). Its options are rebuilt
+// only when the names change, so the 60 second reread leaves an open list
+// alone. A picked name that is no longer in the list falls back to All.
+let prsPickerKey = null;
+function fillPrsPicker(names, review, f) {
+  const sel = $("prs-who");
+  if (f.who && !names.some((n) => n.toLowerCase() === f.who.toLowerCase())) f.who = "";
+  const key = JSON.stringify([review, names]);
+  if (key !== prsPickerKey) {
+    prsPickerKey = key;
+    sel.replaceChildren();
+    const all = el("option", null, review ? "All authors" : "All reviewers");
+    all.value = "";
+    sel.append(all);
+    for (const n of names) {
+      const o = el("option", null, n);
+      o.value = n;
+      sel.append(o);
+    }
+    sel.title = review ? "Show only the PRs by this author" : "Show only the PRs waiting on this reviewer";
+  }
+  sel.value = f.who;
 }
 
 // Check now asks GitHub and GitLab right away. A fetch takes a few calls
@@ -1429,6 +1471,29 @@ function start() {
   $("tab-dashboard").addEventListener("click", () => setTab("dashboard"));
   $("tab-prs").addEventListener("click", () => setTab("prs"));
   $("tab-nya").addEventListener("click", () => setTab("nya"));
+  $("prs-search").addEventListener("input", (e) => {
+    prsFilterState().q = e.target.value;
+    renderMyPrs();
+  });
+  $("prs-search").addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && e.target.value) {
+      e.target.value = "";
+      prsFilterState().q = "";
+      renderMyPrs();
+    }
+  });
+  $("prs-who").addEventListener("change", (e) => {
+    prsFilterState().who = e.target.value;
+    renderMyPrs();
+  });
+  // Cmd+F or Ctrl+F jumps to the search box on My PRs and NYA.
+  document.addEventListener("keydown", (e) => {
+    if (isPrTab() && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      $("prs-search").focus();
+      $("prs-search").select();
+    }
+  });
   $("tab-report").addEventListener("click", () => setTab("report"));
   $("report-more").addEventListener("click", () => {
     state.reportDays = Math.min(366, state.reportDays + REPORT_STEP_DAYS);

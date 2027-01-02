@@ -46,3 +46,6 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --locked
+
+      - name: Test the window's JavaScript
+        run: node --test tests/ui/pr_filter.test.js

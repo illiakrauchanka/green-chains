@@ -390,6 +390,14 @@ table.prs td.pr-age.old { color: var(--wait-text); font-weight: 600; }
 .badge.ci.failure { color: #fff; background: #b8382b; border-color: #b8382b; }
 .badge.ci.pending { color: var(--wait-text); border-color: #7a5320; }
 #prs-status { margin: 6px 0 12px; }
+/* Search box and reviewer picker, at the right of the My PRs and NYA header. */
+.prs-filter { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.prs-filter select, .prs-filter input { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; font: inherit; font-size: 12px; }
+.prs-filter select { max-width: 180px; }
+.prs-filter input { width: 220px; }
+.prs-filter input::placeholder { color: var(--muted); }
+.prs-filter select:focus, .prs-filter input:focus { outline: none; border-color: var(--done); }
+.prs-filter .active { border-color: var(--done); }
 
 /* --- Themes ----------------------------------------------------------------
    Green is :root above. Dark keeps every accent and only swaps the green

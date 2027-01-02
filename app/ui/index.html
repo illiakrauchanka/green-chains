@@ -7,6 +7,7 @@
   <script src="theme.js"></script>
   <link rel="stylesheet" href="style.css">
   <script src="jargon.js" defer></script>
+  <script src="pr_filter.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -106,6 +107,12 @@
       <h2 id="prs-title">Your open PRs</h2>
       <button class="feed-btn" id="prs-poll" title="Fetch your open PRs, MRs and review requests now">Check now</button>
       <span id="prs-copy"></span>
+      <div class="prs-filter">
+        <select id="prs-who" title="Show only the PRs waiting on this reviewer">
+          <option value="">All reviewers</option>
+        </select>
+        <input type="search" id="prs-search" placeholder="Search PRs" title="Search by title, repo, number, author or reviewer" autocomplete="off" spellcheck="false">
+      </div>
     </div>
     <div class="people-note" id="prs-status"></div>
     <table class="people prs">

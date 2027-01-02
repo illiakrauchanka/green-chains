@@ -2,7 +2,7 @@
 
 Steps for updating Green Chains on a machine where it is already installed. Written so that Claude Code can follow them one by one after `git pull`. Run every command from any folder; none of them needs this checkout.
 
-Current version: **0.15.0** (see `version` in `Cargo.toml`).
+Current version: **0.16.0** (see `version` in `Cargo.toml`).
 
 ## 1. Update the MCP server binary
 
@@ -35,6 +35,15 @@ If you use the bundled `Green Chains.app` from `/Applications` instead, rebuild 
 Or skip the build: download the file for your system from the [latest release](https://github.com/illiakrauchanka/green-chains/releases/latest) (dmg for macOS, msi or setup.exe for Windows, deb or AppImage for Linux) and install it over the old one. Each release also has the `green-chains-mcp` binary for every system, which replaces step 1.
 
 ## 4. Notes for this version
+
+### 0.16.0
+
+* Only the app changed. Run step 3 (update and start the desktop app). Steps 1 and 2 are optional; there is no migration, the database stays at schema 12, and the MCP server and the plugin only changed their version.
+* My PRs has a search box and a reviewer picker at the top right of the "Your open PRs" header. The search matches the title, the repo, the PR number (with or without #), the author and any reviewer name; every word you type has to match. Esc clears it, and Cmd+F (Ctrl+F) jumps to it.
+* The reviewer picker lists everyone your open PRs still wait on. Pick a name to see only the PRs waiting on that person; "All reviewers" shows everything again. Search and picker work together, and the header shows "(3 of 12)" while a filter is on. Copy list copies only the PRs shown.
+* NYA has the same box, with an author picker instead: pick a name to see only the PRs that person waits on you to review.
+* The search and the pick are kept while you switch tabs, separately for My PRs and NYA, and cleared when the app restarts.
+* To check it after updating: open My PRs, pick a reviewer in the picker, and only the rows with that name under Waiting on stay.
 
 ### 0.15.0
 

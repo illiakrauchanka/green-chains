@@ -154,6 +154,8 @@ The My PRs tab lists your own open pull requests (GitHub) and merge requests (Gi
 
 The NYA tab (Need Your Attention) lists open pull requests and merge requests of other people where you are added as a reviewer, oldest first, with the same columns as My PRs except that the last one is Author, the person waiting on you. On GitHub it covers requests to you by name (not to a team you are in), and a PR drops off once you review it; on GitLab an MR drops off once you approve it. It uses the same daily fetch, Check now button and tokens as My PRs.
 
+Both tabs have a search box and a name picker at the top right of the list header. The search matches the title, repo, PR number, author and reviewer names, and every word has to match (Esc clears it, Cmd+F or Ctrl+F jumps to it). On My PRs the picker lists the reviewers your PRs still wait on, so picking one shows only the PRs waiting on that person; on NYA it lists the authors. The two combine, and the header shows how many of the PRs are shown. The filter logic is in `app/ui/pr_filter.js`, tested with `node --test tests/ui/pr_filter.test.js`.
+
 The Theme picker at the top right switches the colors: Green (the original dark green), Dark (neutral graphite with the same accents, for night work), Light, or Auto, the default, which uses Dark while the system is in dark mode and Green otherwise. The choice is kept by the window, not in the database.
 
 It uses the system WebView, so it is a few megabytes, and it reads the same database as the MCP server (`--db`, then `GREEN_CHAINS_DB`, then `~/.green-chains/green-chains.db`). An app started from Finder does not see `GREEN_CHAINS_DB` from your shell profile, so keep the default path or pass `--db`.
