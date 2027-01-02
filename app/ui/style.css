@@ -276,6 +276,8 @@ tr.beads-row > td { background: var(--panel); padding: 4px 8px 10px 44px; white-
 /* Repo feed column: newest at the bottom, older ones scroll up */
 .feed { width: 290px; flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); min-height: 0; }
 .feed-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 4px; }
+.feed-pin { margin-left: auto; margin-right: 8px; font-size: 12px; color: var(--muted); gap: 4px; }
+.feed-pin input { margin: 0; }
 .feed-head h2 { font-size: 13px; margin: 0; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .feed-btn { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; cursor: pointer; color: var(--muted); font-size: 12px; }
 .feed-btn:hover { color: var(--text); border-color: var(--done); }
@@ -482,3 +484,8 @@ table.prs td.pr-age.old { color: var(--wait-text); font-weight: 600; }
 .report-bead a { color: inherit; text-decoration: underline; cursor: pointer; }
 .report-empty { color: var(--muted); padding: 20px 0; }
 .report-more { margin-top: 14px; }
+
+/* Repo feed unpinned: the window scrolls sideways as a whole, so the feed
+   sits after the last thread instead of staying at the right edge. */
+.content.feed-unpinned { overflow-x: auto; overflow-y: hidden; }
+.content.feed-unpinned #main { flex: none; width: max(calc(100% - 290px), calc(var(--cols, 7) * 160px + 30px)); overflow-x: hidden; }

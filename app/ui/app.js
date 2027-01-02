@@ -3,9 +3,8 @@
 "use strict";
 
 const REFRESH_MS = 3000;
-// The repo feed column is hidden for now, on every tab, the way My PRs
-// already had it. The data and the polling stay, so it can come back.
-const SHOW_REPO_FEED = false;
+// The repo feed column shows only on the Threads tab. Every other tab takes
+// the whole width. Polling runs either way.
 // The Report tab starts with this many days and grows by as many.
 const REPORT_STEP_DAYS = 7;
 const $ = (id) => document.getElementById(id);
@@ -140,8 +139,8 @@ function setTab(tab) {
   $("tab-report").classList.toggle("active", report);
   if (prs && state.prs && (state.prs.kind || "mine") !== (nya ? "review" : "mine")) state.prs = null;
   $("prs-view").hidden = !prs;
-  // My PRs and NYA take the whole width, so the repo feed steps aside there.
-  $("feed").hidden = prs || !SHOW_REPO_FEED;
+  // The repo feed belongs to the Threads tab; the others take the whole width.
+  $("feed").hidden = !threads;
   $("main").hidden = !threads;
   $("people-view").hidden = !people;
   $("dash-view").hidden = !dash;
@@ -740,6 +739,7 @@ function render() {
   // Open strands plus dimmed free slots.
   const strands = $("strands");
   strands.style.setProperty("--cols", String(Math.max(slots, 1)));
+  $("main").style.setProperty("--cols", String(Math.max(slots, 1)));
   strands.replaceChildren();
   open.forEach((t, i) => strands.append(drawStrand(t, limit && i >= limit)));
   for (let i = open.length; i < limit; i++) strands.append(drawEmpty());
@@ -1351,6 +1351,17 @@ async function fetchFeed() {
   return demoFeed();
 }
 
+// Pinned (the default): the feed stays at the right edge and the threads
+// scroll sideways under it. Unpinned: the feed sits after the last thread
+// and scrolls with them.
+function feedPinned() {
+  return localStorage.getItem("gc.feedPinned") !== "0";
+}
+
+function applyFeedPin() {
+  document.querySelector(".content").classList.toggle("feed-unpinned", !feedPinned());
+}
+
 async function refreshFeed() {
   try {
     feedState.data = await fetchFeed();
@@ -1513,10 +1524,15 @@ function start() {
     $("feed-poll").textContent = "Checking…";
     setTimeout(() => { $("feed-poll").textContent = "Check now"; refreshFeed(); }, 8000);
   });
-  if (SHOW_REPO_FEED) {
-    refreshFeed();
-    setInterval(() => { if (!document.hidden) refreshFeed(); }, 10000);
-  }
+  const pin = $("feed-pin");
+  pin.checked = feedPinned();
+  applyFeedPin();
+  pin.addEventListener("change", () => {
+    localStorage.setItem("gc.feedPinned", pin.checked ? "1" : "0");
+    applyFeedPin();
+  });
+  refreshFeed();
+  setInterval(() => { if (!document.hidden) refreshFeed(); }, 10000);
   $("jargon-text").addEventListener("click", copyJargonExample);
   $("jargon-text").title = "Click to copy the example sentence";
   $("detail-close").addEventListener("click", () => { state.selected = null; render(); });

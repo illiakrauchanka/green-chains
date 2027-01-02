@@ -2,7 +2,7 @@
 
 Steps for updating Green Chains on a machine where it is already installed. Written so that Claude Code can follow them one by one after `git pull`. Run every command from any folder; none of them needs this checkout.
 
-Current version: **0.16.0** (see `version` in `Cargo.toml`).
+Current version: **0.17.0** (see `version` in `Cargo.toml`).
 
 ## 1. Update the MCP server binary
 
@@ -36,6 +36,14 @@ Or skip the build: download the file for your system from the [latest release](h
 
 ## 4. Notes for this version
 
+### 0.17.0
+
+* Only the app changed. Run step 3 (update and start the desktop app). Steps 1 and 2 are optional; there is no migration, the database stays at schema 12, and the MCP server and the plugin only changed their version.
+* The repo feed (the Watch Repositories column) is back, on the Threads tab only. It stays hidden on People, Dashboard, My PRs, NYA and Report. 0.15.0 had hidden it on every tab by mistake. Watched repos were polled the whole time, so nothing was lost.
+* The feed has a Pinned checkbox in its header, on by default. Pinned: the feed stays at the right edge and the threads scroll sideways under it, so with 10 open threads you scroll right with the trackpad to see the rest. Unpinned: the feed sits after the last thread and scrolls with them. The choice is kept across restarts.
+* The open thread limit (`max_open_threads` in the `settings` table, for example 10) sets how many columns the board has; the feed works with any value.
+* To check it after updating: open Threads, the Repo feed column is on the right with Pinned ticked; scroll the threads sideways and the feed stays put; untick Pinned and it moves to the end of the threads.
+
 ### 0.16.0
 
 * Only the app changed. Run step 3 (update and start the desktop app). Steps 1 and 2 are optional; there is no migration, the database stays at schema 12, and the MCP server and the plugin only changed their version.
@@ -50,7 +58,7 @@ Or skip the build: download the file for your system from the [latest release](h
 * Do all three steps above. There is no migration; the database stays at schema 12. The MCP server has a new tool, `daily_report`, and the plugin's skill mentions it, so update the binary and the plugin as well as the app.
 * The app has a sixth tab, Report, after NYA: what you got done, one card per day, newest on top. It lists stages (beads) closed as done, with their time and PR or MR link, threads finished as done with their resolution, and your own merges and direct pushes in watched repos. Open work, dropped threads, skipped beads and beads that waited on someone else (an approval, a review) are left out. Days with nothing done are skipped. It shows the last 7 days; "Show 7 more days" goes further back. "Copy day" and "Copy all" copy it as text.
 * In Claude Code, ask "what did I do today in Green Chains" or "daily report for the last 5 days"; Claude calls `daily_report` and gives its text.
-* The repo feed column on the right is hidden on every tab now, as it already was on My PRs. Watched repos are still polled, so your own merges still appear on the Report tab. Nothing to do on update.
+* The repo feed column on the right is hidden on every tab now, as it already was on My PRs. Watched repos are still polled, so your own merges still appear on the Report tab. Nothing to do on update. (0.17.0 brings it back on Threads.)
 * To check it after updating: open the Report tab. If today has finished beads they are in the top card; `/mcp` in Claude Code should list `daily_report` under green-chains.
 
 ### 0.14.0
