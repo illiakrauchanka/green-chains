@@ -459,3 +459,18 @@ table.prs td.pr-age.old { color: var(--wait-text); font-weight: 600; }
 [data-theme="light"] .deadline-tag { color: #8f1d12; }
 [data-theme="light"] .deadline.soon .deadline-tag { color: #6e4700; }
 [data-theme="light"] .dash-hint { background: #fff5dc; border-color: #ecd18c; }
+
+/* Report tab: done work by day, newest on top */
+#report-view { flex: 1; overflow: auto; padding: 18px 20px 30px; min-width: 0; }
+.report-days { display: flex; flex-direction: column; gap: 16px; }
+.report-day { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 12px 8px; }
+.report-day-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.report-day-head h3 { font-size: 13px; margin: 0; }
+.report-day-head .muted { font-size: 12px; }
+.report-day-head .copy { margin-left: auto; }
+.report-beads { margin: 2px 0 2px 28px; display: flex; flex-direction: column; gap: 1px; }
+.report-bead { font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: baseline; }
+.report-bead .t { font-variant-numeric: tabular-nums; min-width: 38px; }
+.report-bead a { color: inherit; text-decoration: underline; cursor: pointer; }
+.report-empty { color: var(--muted); padding: 20px 0; }
+.report-more { margin-top: 14px; }

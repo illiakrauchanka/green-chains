@@ -37,6 +37,9 @@ makes a system better (automation, reliability, security hardening, cost, speed)
 is not clear which, ask the user once. Area: the system it touched, lower case, at most \
 two levels, for example kubernetes/argocd, security, aws/iam or a repository name. Call \
 list_areas first and reuse a name that fits. improvements_report feeds the Dashboard.
+* daily_report lists what was done each day (the app's Report tab). It only shows \
+beads closed as done, so close a bead when its stage is really done (merged, applied, \
+in production), not earlier.
 * When a task has a Slack thread (the ask came from Slack, or the discussion is there), \
 attach it with set_slack_thread, or as a slack ref on open_thread.
 * The task is finished or no longer needed: finish_thread with done or dropped \
@@ -345,6 +348,16 @@ pub struct SetScheduleArgs {
     /// End of the working day, 24 hour HH:MM, for example "18:00".
     #[serde(default)]
     pub end: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DailyReportArgs {
+    /// Last day of the report, YYYY-MM-DD in the work time zone. Default today.
+    #[serde(default)]
+    pub date: Option<String>,
+    /// How many days to cover, ending with date. Default 1, at most 366.
+    #[serde(default)]
+    pub days: Option<u32>,
 }
 
 // ---------------------------------------------------------------------------
@@ -704,6 +717,22 @@ impl GreenChains {
         Parameters(a): Parameters<DashboardArgs>,
     ) -> Result<String, String> {
         self.with_store(|s| s.dashboard(a.days))
+    }
+
+    #[tool(
+        description = "What the user actually got done, day by day: beads closed as done, \
+        threads finished as done, and the user's own merges and direct pushes in watched \
+        repos. Open work, dropped threads, skipped beads and beads that only waited on \
+        someone else are left out. Days are in the work time zone, newest first; days with \
+        nothing done are skipped. date is the last day (YYYY-MM-DD, default today), days how \
+        many days back to cover (default 1). The text field is ready to paste, for example \
+        into a daily standup. Use for \"what did I do today\" or \"daily report\"."
+    )]
+    async fn daily_report(
+        &self,
+        Parameters(a): Parameters<DailyReportArgs>,
+    ) -> Result<String, String> {
+        self.with_store(|s| s.done_report(a.date.as_deref(), a.days))
     }
 
     #[tool(description = "List thread types and the stages each type usually goes through.")]

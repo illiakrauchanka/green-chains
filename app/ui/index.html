@@ -21,6 +21,7 @@
       <button class="tab" id="tab-dashboard" role="tab">Dashboard</button>
       <button class="tab" id="tab-prs" role="tab">My PRs</button>
       <button class="tab" id="tab-nya" role="tab" title="Need Your Attention: PRs and MRs waiting on your review">NYA</button>
+      <button class="tab" id="tab-report" role="tab" title="What you got done, day by day">Report</button>
     </nav>
     <div class="meter" id="meter" title="Open threads against the limit"></div>
     <div class="kills" id="kills"></div>
@@ -90,6 +91,16 @@
     </div>
   </main>
 
+  <main id="report-view" hidden>
+    <div class="people-head">
+      <h2>What you got done</h2>
+      <span id="report-copy"></span>
+    </div>
+    <p class="people-note" id="report-note"></p>
+    <div class="report-days" id="report-days"></div>
+    <button class="feed-btn report-more" id="report-more" hidden>Show 7 more days</button>
+  </main>
+
   <main id="prs-view" hidden>
     <div class="people-head">
       <h2 id="prs-title">Your open PRs</h2>
@@ -116,7 +127,7 @@
     </section>
   </main>
 
-  <aside class="feed" id="feed">
+  <aside class="feed" id="feed" hidden>
     <div class="feed-head">
       <h2>Repo feed</h2>
       <button class="feed-btn" id="feed-poll" title="Check the repos now">Check now</button>

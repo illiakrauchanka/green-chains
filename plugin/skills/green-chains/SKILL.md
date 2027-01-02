@@ -31,6 +31,7 @@ Every thread gets a category and an area, so the Dashboard can show what the use
 * When the user asks to categorize older threads, go through them (`search_threads`, `show_thread`), propose category and area for each in one short list, and set them with `set_category` once they agree.
 * When the task lives in a Slack thread (the ask came from Slack, or the discussion moved there), attach that link with `set_slack_thread`. The app shows it as a Slack button on the chain.
 * For "what did I improve this month" or a review, use `improvements_report` with `days`.
+* For "what did I do today", a daily report or a standup, use `daily_report` (optional `date` and `days`) and give its `text`. It only lists stages closed as done, so close a bead when the stage is really done (merged, applied, in production).
 
 ## Existing threads
 

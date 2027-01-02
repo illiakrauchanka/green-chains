@@ -2,7 +2,7 @@
 
 Steps for updating Green Chains on a machine where it is already installed. Written so that Claude Code can follow them one by one after `git pull`. Run every command from any folder; none of them needs this checkout.
 
-Current version: **0.14.0** (see `version` in `Cargo.toml`).
+Current version: **0.15.0** (see `version` in `Cargo.toml`).
 
 ## 1. Update the MCP server binary
 
@@ -35,6 +35,14 @@ If you use the bundled `Green Chains.app` from `/Applications` instead, rebuild 
 Or skip the build: download the file for your system from the [latest release](https://github.com/illiakrauchanka/green-chains/releases/latest) (dmg for macOS, msi or setup.exe for Windows, deb or AppImage for Linux) and install it over the old one. Each release also has the `green-chains-mcp` binary for every system, which replaces step 1.
 
 ## 4. Notes for this version
+
+### 0.15.0
+
+* Do all three steps above. There is no migration; the database stays at schema 12. The MCP server has a new tool, `daily_report`, and the plugin's skill mentions it, so update the binary and the plugin as well as the app.
+* The app has a sixth tab, Report, after NYA: what you got done, one card per day, newest on top. It lists stages (beads) closed as done, with their time and PR or MR link, threads finished as done with their resolution, and your own merges and direct pushes in watched repos. Open work, dropped threads, skipped beads and beads that waited on someone else (an approval, a review) are left out. Days with nothing done are skipped. It shows the last 7 days; "Show 7 more days" goes further back. "Copy day" and "Copy all" copy it as text.
+* In Claude Code, ask "what did I do today in Green Chains" or "daily report for the last 5 days"; Claude calls `daily_report` and gives its text.
+* The repo feed column on the right is hidden on every tab now, as it already was on My PRs. Watched repos are still polled, so your own merges still appear on the Report tab. Nothing to do on update.
+* To check it after updating: open the Report tab. If today has finished beads they are in the top card; `/mcp` in Claude Code should list `daily_report` under green-chains.
 
 ### 0.14.0
 

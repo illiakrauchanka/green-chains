@@ -87,6 +87,24 @@ fn dashboard(
     })
 }
 
+/// The Report tab: what was done each day, newest first, for the `days`
+/// days up to today in the work time zone.
+#[tauri::command]
+fn done_report(
+    state: tauri::State<'_, AppState>,
+    days: Option<u32>,
+) -> Result<green_chains::report::DoneReport, String> {
+    let mut guard = state.store.lock().map_err(|e| e.to_string())?;
+    if guard.is_none() {
+        *guard = Some(Store::open(&state.db_path).map_err(|e| format!("{e:#}"))?);
+    }
+    let store = guard.as_ref().expect("store was just set");
+    store.done_report(None, days).map_err(|e| {
+        *guard = None;
+        format!("{e:#}")
+    })
+}
+
 /// The repo feed column: watched repos and the latest merges and pushes.
 #[tauri::command]
 fn repo_feed(state: tauri::State<'_, AppState>) -> Result<green_chains::feed::Feed, String> {
@@ -292,6 +310,7 @@ fn main() {
             board,
             wait_stats,
             dashboard,
+            done_report,
             repo_feed,
             poll_repos_now,
             my_prs,

@@ -3,6 +3,11 @@
 "use strict";
 
 const REFRESH_MS = 3000;
+// The repo feed column is hidden for now, on every tab, the way My PRs
+// already had it. The data and the polling stay, so it can come back.
+const SHOW_REPO_FEED = false;
+// The Report tab starts with this many days and grows by as many.
+const REPORT_STEP_DAYS = 7;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -10,13 +15,16 @@ const state = {
   board: null,
   selected: null, // { thread: id, bead: id or null }
   lastOk: null,
-  tab: ["people", "dashboard", "prs", "nya"].includes(localStorage.getItem("gc.tab")) ? localStorage.getItem("gc.tab") : "threads",
+  tab: ["people", "dashboard", "prs", "nya", "report"].includes(localStorage.getItem("gc.tab")) ? localStorage.getItem("gc.tab") : "threads",
   period: localStorage.getItem("gc.period") || "30",
   stats: null,
   openPerson: null,
   dash: null,
   openArea: null,
   prs: null,
+  report: null,
+  reportKey: null,
+  reportDays: REPORT_STEP_DAYS,
 };
 
 // --- data -------------------------------------------------------------------
@@ -67,6 +75,13 @@ async function fetchReviewPrs() {
   return demoReviewPrs();
 }
 
+async function fetchReport() {
+  const days = state.reportDays;
+  const tauri = window.__TAURI__;
+  if (tauri && tauri.core) return tauri.core.invoke("done_report", { days });
+  return demoReport(days);
+}
+
 async function refresh() {
   try {
     if (state.tab === "prs" || state.tab === "nya") {
@@ -83,6 +98,15 @@ async function refresh() {
     } else if (state.tab === "dashboard") {
       state.dash = await fetchDashboard();
       renderDashboard();
+    } else if (state.tab === "report") {
+      const got = await fetchReport();
+      // Draw again only when something changed, so the scroll stays put.
+      const key = JSON.stringify([got.from, got.to, got.days]);
+      if (state.tab === "report" && key !== state.reportKey) {
+        state.report = got;
+        state.reportKey = key;
+        renderReport();
+      }
     } else {
       state.board = await fetchBoard();
       render();
@@ -101,24 +125,27 @@ function setTab(tab) {
   const people = tab === "people";
   const dash = tab === "dashboard";
   const nya = tab === "nya";
+  const report = tab === "report";
   // My PRs and NYA share one table view.
   const prs = tab === "prs" || nya;
-  const threads = !people && !dash && !prs;
+  const threads = !people && !dash && !prs && !report;
   $("tab-threads").classList.toggle("active", threads);
   $("tab-people").classList.toggle("active", people);
   $("tab-dashboard").classList.toggle("active", dash);
   $("tab-prs").classList.toggle("active", tab === "prs");
   $("tab-nya").classList.toggle("active", nya);
+  $("tab-report").classList.toggle("active", report);
   if (prs && state.prs && (state.prs.kind || "mine") !== (nya ? "review" : "mine")) state.prs = null;
   $("prs-view").hidden = !prs;
   // My PRs and NYA take the whole width, so the repo feed steps aside there.
-  $("feed").hidden = prs;
+  $("feed").hidden = prs || !SHOW_REPO_FEED;
   $("main").hidden = !threads;
   $("people-view").hidden = !people;
   $("dash-view").hidden = !dash;
+  $("report-view").hidden = !report;
   $("meter").style.visibility = threads ? "visible" : "hidden";
   $("closed-toggle").hidden = !threads;
-  $("period-box").hidden = threads || prs;
+  $("period-box").hidden = threads || prs || report;
   if (!threads) $("detail").hidden = true;
   refresh();
 }
@@ -383,6 +410,100 @@ function renderDashboard() {
 }
 
 // Jump to a bead on the board, turning on closed threads when it needs them.
+// --- report -------------------------------------------------------------------
+
+function reportTotals(t) {
+  const parts = [];
+  const n = (k, one, many) => { if (t[k]) parts.push(`${t[k]} ${t[k] === 1 ? one : many}`); };
+  n("threads_finished", "thread finished", "threads finished");
+  n("beads_done", "stage done", "stages done");
+  n("merges", "merge", "merges");
+  n("pushes", "direct push", "direct pushes");
+  return parts.join(" · ");
+}
+
+function reportLink(url, text) {
+  const a = el("a", null, text);
+  a.title = url;
+  a.addEventListener("click", (e) => { e.stopPropagation(); e.preventDefault(); openUrl(url); });
+  return a;
+}
+
+function reportThread(t) {
+  const box = el("div");
+  const row = el("button", "dash-item");
+  row.append(el("span", "bead " + (t.category === "toil" ? "toil" : "done")));
+  const txt = el("div", "bead-text");
+  const top = el("div", "name", t.title + " ");
+  if (t.finished) top.append(el("span", "badge done", "finished"));
+  txt.append(top);
+  const meta = [];
+  if (t.area) meta.push(t.area);
+  if (t.category) meta.push(t.category);
+  meta.push(`last at ${t.last_at}`);
+  txt.append(el("div", "time", meta.join(" · ")));
+  if (t.resolution) txt.append(el("div", "res", t.resolution));
+  row.append(txt);
+  row.title = "Show this thread on the threads board";
+  row.addEventListener("click", () => showBead(t.thread_id, null, true));
+  box.append(row);
+  if ((t.beads || []).length) {
+    const list = el("div", "report-beads");
+    for (const b of t.beads) {
+      const line = el("div", "report-bead");
+      line.append(el("span", "t", b.time), el("span", null, b.title));
+      for (const l of b.links || []) line.append(reportLink(l.url, l.label || l.kind.toUpperCase()));
+      list.append(line);
+    }
+    box.append(list);
+  }
+  return box;
+}
+
+function reportMerge(m) {
+  const row = el("button", "dash-item");
+  row.append(el("span", "bead done"));
+  const txt = el("div", "bead-text");
+  const top = el("div", "name", m.title + " ");
+  if (m.kind === "push") top.append(el("span", "badge self", "direct push"));
+  else if (m.self_merged) top.append(el("span", "badge self", "self-merged"));
+  txt.append(top);
+  txt.append(el("div", "time", `${m.kind === "push" ? "pushed" : "merged"} in ${m.repo} · ${m.time}`));
+  row.append(txt);
+  row.title = m.url;
+  row.addEventListener("click", () => openUrl(m.url));
+  return row;
+}
+
+function renderReport() {
+  const r = state.report;
+  if (!r) return;
+  $("report-note").textContent =
+    `Only finished work: stages closed as done, threads finished as done, and your own merges and direct pushes. ` +
+    `Waiting on others and open work are left out. Last ${state.reportDays} days, ${r.time_zone}.`;
+  const copyBox = $("report-copy");
+  copyBox.replaceChildren();
+  if (r.days.length) copyBox.append(copyButton(() => r.text, "report", "Copy all"));
+  const box = $("report-days");
+  box.replaceChildren();
+  if (!r.days.length) box.append(el("div", "report-empty", "Nothing finished in these days yet."));
+  for (const d of r.days) {
+    const day = el("section", "report-day");
+    const head = el("div", "report-day-head");
+    head.append(el("h3", null, d.label), el("span", "muted", reportTotals(d.totals)));
+    head.append(copyButton(() => d.text, "this day", "Copy day"));
+    day.append(head);
+    const list = el("div", "dash-list");
+    for (const t of d.threads) list.append(reportThread(t));
+    for (const m of d.merges) list.append(reportMerge(m));
+    day.append(list);
+    box.append(day);
+  }
+  const more = $("report-more");
+  more.hidden = state.reportDays >= 366;
+  more.textContent = `Show ${REPORT_STEP_DAYS} more days`;
+}
+
 function showBead(threadId, beadId, maybeClosed) {
   state.selected = { thread: threadId, bead: beadId };
   if (maybeClosed && !state.includeClosed) {
@@ -1308,6 +1429,11 @@ function start() {
   $("tab-dashboard").addEventListener("click", () => setTab("dashboard"));
   $("tab-prs").addEventListener("click", () => setTab("prs"));
   $("tab-nya").addEventListener("click", () => setTab("nya"));
+  $("tab-report").addEventListener("click", () => setTab("report"));
+  $("report-more").addEventListener("click", () => {
+    state.reportDays = Math.min(366, state.reportDays + REPORT_STEP_DAYS);
+    refresh();
+  });
   $("prs-poll").addEventListener("click", checkPrsNow);
   const period = $("period");
   period.value = state.period;
@@ -1322,8 +1448,10 @@ function start() {
     $("feed-poll").textContent = "Checking…";
     setTimeout(() => { $("feed-poll").textContent = "Check now"; refreshFeed(); }, 8000);
   });
-  refreshFeed();
-  setInterval(() => { if (!document.hidden) refreshFeed(); }, 10000);
+  if (SHOW_REPO_FEED) {
+    refreshFeed();
+    setInterval(() => { if (!document.hidden) refreshFeed(); }, 10000);
+  }
   $("jargon-text").addEventListener("click", copyJargonExample);
   $("jargon-text").title = "Click to copy the example sentence";
   $("detail-close").addEventListener("click", () => { state.selected = null; render(); });
@@ -1451,6 +1579,37 @@ function demoDashboard(days) {
     uncategorized: [it(28, "Old ticket", null, null, 310)],
     in_progress: [it(29, "Karpenter for GPU nodes", "improvement", "kubernetes/karpenter", null)],
   });
+}
+
+function demoReport(days) {
+  const at = (dayBack, h, m) => { const d = new Date(); d.setDate(d.getDate() - dayBack); d.setHours(h, m, 0, 0); return d; };
+  const hm = (d) => d.toTimeString().slice(0, 5);
+  const bead = (id, title, d, links) => ({ bead_id: id, title, ended_at: d.toISOString(), time: hm(d), links: links || [] });
+  const day = (back, threads, merges) => {
+    const d = at(back, 12, 0);
+    const totals = {
+      threads_finished: threads.filter((t) => t.finished).length,
+      beads_done: threads.reduce((n, t) => n + t.beads.length, 0),
+      merges: merges.filter((m) => m.kind === "merge").length,
+      pushes: merges.filter((m) => m.kind === "push").length,
+    };
+    const label = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" }).replace(",", "");
+    return { date: d.toISOString().slice(0, 10), label, totals, threads, merges, text: `Done on ${label}` };
+  };
+  const pr = (n) => [{ kind: "mr", url: `https://gitlab.example.com/infra/eks/-/merge_requests/${n}`, label: `!${n}` }];
+  const days_ = [
+    day(0, [
+      { thread_id: 3, title: "Bump EKS to 1.31", area: "kubernetes", category: "toil", finished: true, resolution: "Applied in prod", last_at: "16:40",
+        beads: [bead(31, "Merge MR", at(0, 11, 5), pr(412)), bead(32, "Apply to prod", at(0, 16, 40))] },
+      { thread_id: 4, title: "Karpenter for GPU nodes", area: "kubernetes/karpenter", category: "improvement", finished: false, last_at: "10:20",
+        beads: [bead(41, "Open MR", at(0, 10, 20), pr(418))] },
+    ], [{ kind: "merge", repo: "infra/terraform-modules", title: "Tag RDS snapshots", url: "https://gitlab.example.com/infra/terraform-modules/-/merge_requests/77", time: "14:02", self_merged: false }]),
+    day(1, [
+      { thread_id: 5, title: "Grant Grafana access", area: "observability", category: "toil", finished: true, resolution: "Access granted", last_at: "09:45",
+        beads: [bead(51, "Add to group", at(1, 9, 45))] },
+    ], []),
+  ];
+  return Promise.resolve({ time_zone: "sample", from: "", to: "", totals: {}, days: days_, text: days_.map((d) => d.text).join("\n\n") });
 }
 
 function demoBoard(includeClosed) {
